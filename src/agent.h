@@ -1,0 +1,125 @@
+#pragma once
+
+#include <QDateTime>
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QObject>
+#include <QRect>
+#include <QSet>
+#include <QVector>
+#include <functional>
+#include <optional>
+
+#include "brain.h"
+#include "hands.h"
+
+// Runs one command: ask the model for a step, do it, show it what changed,
+// repeat. Everything that sends, runs or deletes something stops here first
+// for the user's yes.
+class Agent : public QObject {
+    Q_OBJECT
+
+public:
+    struct Exchange {
+        QString command;
+        QStringList steps;
+        QString answer; // empty while it is going
+        bool fromPhone = false;
+        qint64 began = 0;
+        int seconds = 0;
+    };
+    struct Question {
+        int id = 0;
+        QString title, detail, yes;
+    };
+
+    Agent(Hands *hands, Brain *brain, QObject *parent = nullptr);
+
+    bool busy() const { return m_busy; }
+    const QVector<Exchange> &log() const { return m_log; }
+    const std::optional<Question> &question() const { return m_question; }
+
+    bool start(const QString &command, bool fromPhone = false);
+    void stop();
+    void startFresh();
+    // False when that question has gone.
+    bool answer(int id, bool yes);
+    void ask(const QString &title, const QString &detail, const QString &yes, std::function<void(bool)> then);
+    // Drops a question someone answered elsewhere.
+    void withdraw();
+    void show(const QString &step);
+
+    // Hands a command to the paired phone. Unset while there is none.
+    std::function<void(const QString &, Done)> phone;
+    // Moves our own window off what is about to be clicked, and back.
+    std::function<void(bool)> stepAside;
+    // Milliseconds an app gets to react before it is read again.
+    int settle = 500;
+
+signals:
+    void changed();
+    void finished(const QString &answer, bool fromPhone);
+
+private:
+    struct Element {
+        QString window, name, role;
+        double x = 0, y = 0;
+    };
+    struct Picture {
+        QString window;
+        QRectF area;
+        double scale = 1;
+    };
+
+    // Wraps a callback so it does nothing once the command has ended.
+    template <typename F> auto live(F f) {
+        return [this, run = m_run, f](auto &&...arguments) mutable {
+            if (run == m_run)
+                f(std::forward<decltype(arguments)>(arguments)...);
+        };
+    }
+
+    void begin(const QString &command, const QString &windows);
+    void think();
+    void execute(const QJsonArray &calls, int index, QJsonArray results);
+    void perform(const QString &tool, const QJsonObject &input, Done done);
+    void finish(const QString &answer);
+
+    void windows(std::function<void(const QJsonArray &, const QString &)> then);
+    void withWindow(const QString &address, Done failed, std::function<void(const QJsonObject &)> then);
+    void read(const QString &window, const QString &name, int offset, Done done);
+    void report(const QString &note, const QString &window, Done done);
+    void typedText(const QString &window, std::function<void(const QString &)> then);
+    void approve(const QJsonObject &window, const QString &what, bool needed, Done failed, std::function<void()> then);
+
+    void openApp(const QJsonObject &input, Done done);
+    void openUrl(const QJsonObject &input, Done done);
+    void see(const QJsonObject &input, Done done);
+    void press(const QJsonObject &input, Done done);
+    void write(const QJsonObject &input, Done done);
+    void type(const QJsonObject &input, Done done);
+    void key(const QJsonObject &input, Done done);
+    void point(const QJsonObject &input, bool scroll, Done done);
+    void window(const QJsonObject &input, Done done);
+
+    static QJsonArray tools(bool phone);
+    static QString system();
+    static QString describe(const QJsonArray &windows, const QString &active);
+
+    Hands *m_hands;
+    Brain *m_brain;
+    int m_run = 0;
+    int m_steps = 0;
+    bool m_busy = false;
+    QVector<Exchange> m_log;
+    QJsonArray m_messages;
+    QDateTime m_lastUsed;
+    std::optional<Question> m_question;
+    std::function<void(bool)> m_answered;
+    int m_lastQuestion = 0;
+
+    QVector<Element> m_elements;
+    std::optional<Picture> m_picture;
+    QHash<QString, QString> m_typed; // what was typed into a window and not yet sent
+    QSet<QString> m_searching;       // windows whose search or address field has the keyboard
+};

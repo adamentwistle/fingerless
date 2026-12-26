@@ -1,0 +1,882 @@
+#include <QDir>
+#include <QFile>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QLocalServer>
+#include <QLocalSocket>
+#include <QQmlApplicationEngine>
+#include <QQmlContext>
+#include <QQuickItem>
+#include <QQuickStyle>
+#include <QQuickWindow>
+#include <QRegularExpression>
+#include <QTemporaryDir>
+#include <QTcpServer>
+#include <QTcpSocket>
+#include <QtTest>
+
+#include "apps.h"
+#include "backend.h"
+#include "safety.h"
+#include "tailnet.h"
+#include "theme.h"
+#include "translator.h"
+
+namespace {
+
+bool write(const QString &path, const QByteArray &contents) {
+    QFile file(path);
+    return file.open(QIODevice::WriteOnly) && file.write(contents) == contents.size();
+}
+
+int lines(const QString &path) {
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? file.readAll().count('\n') : 0;
+}
+
+// The window's item with this objectName. What a Repeater, ListView or Loader
+// makes isn't a QObject child of the window, so findChild never finds it; walk
+// the items instead. Popups aren't items: find those with findChild.
+QQuickItem *item(QQuickItem *from, const QString &name) {
+    for (auto *child : from->childItems()) {
+        if (child->objectName() == name)
+            return child;
+        if (auto *found = item(child, name))
+            return found;
+    }
+    return nullptr;
+}
+
+// A hyprctl that answers with response.json beside it and counts its calls.
+QString fakeHyprctl(const QString &directory) {
+    const QString command = directory + "/hyprctl";
+    write(command, "#!/bin/bash\necho >> '" + directory.toUtf8() + "/calls'\ncat '" + directory.toUtf8()
+                       + "/response.json'\n");
+    QFile::setPermissions(command, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+    return command;
+}
+
+QJsonObject readCatalog(const QString &path) {
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? QJsonDocument::fromJson(file.readAll()).object() : QJsonObject();
+}
+
+// The placeholders in a text, sorted: %1 to %99, and the count (%n, %Ln).
+QStringList placeholders(const QString &text) {
+    static const QRegularExpression placeholder("%L?(?:[1-9][0-9]?|n)");
+    QStringList found;
+    for (auto it = placeholder.globalMatch(text); it.hasNext();)
+        found << it.next().captured();
+    found.sort();
+    return found;
+}
+
+// Every text the sources hand to qsTr() or tr(), and whether a call passes it
+// a count. It walks the code a token at a time, so a string never hides a
+// comment or the other way round, C++'s adjacent literals join, and QML's
+// single quotes count. A text that isn't a literal can't be in a catalog.
+QMap<QString, bool> translatables(const QString &folder, QStringList *problems) {
+    QMap<QString, bool> found;
+    for (const QFileInfo &info : QDir(folder).entryInfoList({"*.qml", "*.js", "*.cpp", "*.h"}, QDir::Files)) {
+        QFile file(info.filePath());
+        if (!file.open(QIODevice::ReadOnly))
+            continue;
+        const QString code = QString::fromUtf8(file.readAll());
+        qsizetype i = 0;
+        auto literal = [&](QString *text) {
+            const QChar quote = code[i++];
+            for (; i < code.size() && code[i] != quote; ++i) {
+                if (code[i] == '\\' && i + 1 < code.size()) {
+                    const QChar escaped = code[++i];
+                    const int digits = escaped == 'u' ? 4 : escaped == 'x' ? 2 : 0;
+                    bool hex = false;
+                    const ushort unit = code.mid(i + 1, digits).toUShort(&hex, 16);
+                    if (digits && hex) {
+                        *text += QChar(unit);
+                        i += digits;
+                    } else {
+                        *text += escaped == 'n' ? QChar('\n') : escaped == 't' ? QChar('\t') : escaped;
+                    }
+                } else {
+                    *text += code[i];
+                }
+            }
+            ++i;
+        };
+        auto skipSpace = [&] {
+            while (i < code.size() && code[i].isSpace())
+                ++i;
+        };
+        while (i < code.size()) {
+            const QChar c = code[i];
+            if (code.mid(i, 2) == "//") {
+                i = code.indexOf('\n', i);
+                if (i < 0)
+                    break;
+            } else if (code.mid(i, 2) == "/*") {
+                i = code.indexOf("*/", i + 2);
+                if (i < 0)
+                    break;
+                i += 2;
+            } else if (c == '"' || c == '\'') {
+                QString skipped;
+                literal(&skipped);
+            } else if (c.isLetter() || c == '_') {
+                const qsizetype start = i;
+                while (i < code.size() && (code[i].isLetterOrNumber() || code[i] == '_'))
+                    ++i;
+                const QString word = code.mid(start, i - start);
+                skipSpace();
+                if ((word != "qsTr" && word != "tr") || i >= code.size() || code[i] != '(')
+                    continue;
+                ++i;
+                skipSpace();
+                if (i >= code.size() || (code[i] != '"' && code[i] != '\'')) {
+                    *problems << info.fileName() + ": not a literal: " + code.mid(start, 40);
+                    continue;
+                }
+                QString text;
+                do {
+                    literal(&text);
+                    skipSpace();
+                } while (i < code.size() && code[i] == '"');
+                // The arguments after the text, to the call's closing parenthesis.
+                int depth = 0, commas = 0;
+                while (i < code.size()) {
+                    const QChar d = code[i];
+                    if (d == '"' || d == '\'') {
+                        QString skipped;
+                        literal(&skipped);
+                        continue;
+                    }
+                    if (d == '(' || d == '[' || d == '{')
+                        ++depth;
+                    else if ((d == ')' || d == ']' || d == '}') && depth-- == 0)
+                        break;
+                    else if (d == ',' && depth == 0)
+                        ++commas;
+                    ++i;
+                }
+                found[text] = found.value(text) || commas >= 2;
+            } else {
+                ++i;
+            }
+        }
+    }
+    return found;
+}
+
+// A desktop with a chat, a browser, a terminal and our own window. It answers
+// at once and keeps what it was asked to do.
+class FakeHands : public Hands {
+public:
+    QList<QPair<QString, QJsonObject>> done;
+    QJsonArray controls;
+    bool isLocked = false;
+
+    void call(const QString &tool, const QJsonObject &arguments, Done reply) override {
+        if (tool == "desktop") {
+            QJsonArray windows;
+            for (const char *name : {"slack", "brave-browser", "Alacritty", "fingerless"})
+                windows << QJsonObject{{"address", QString("0x") + name}, {"class", name}, {"title", QString("Title of ") + name},
+                                       {"workspace", 1}, {"at", QJsonArray{0, 0}}, {"size", QJsonArray{800, 600}}};
+            return reply({QJsonDocument(QJsonObject{{"windows", windows}}).toJson(), {}, {}, false});
+        }
+        if (tool == "ui")
+            return reply({QJsonDocument(controls).toJson(), {}, {}, false});
+        done << qMakePair(tool, arguments);
+        if (tool == "screenshot")
+            return reply({R"({"geometry":[0,0,800,600],"scale":0.5})", "abc", "image/jpeg", false});
+        reply({"ok", {}, {}, false});
+    }
+    void locked(std::function<void(bool)> reply) override { reply(isLocked); }
+    QStringList tools() const {
+        QStringList names;
+        for (const auto &one : done)
+            names << one.first;
+        return names;
+    }
+};
+
+// Takes the steps it is given, then says "All done."
+class FakeBrain : public Brain {
+public:
+    QList<QPair<QString, QJsonObject>> steps;
+    QJsonArray seen;
+    QStringList offered;
+    bool hang = false;
+
+    void next(const QString &, const QJsonArray &tools, const QJsonArray &messages, std::function<void(const Reply &)> reply) override {
+        seen = messages;
+        offered.clear();
+        for (const auto &tool : tools)
+            offered << tool.toObject()["name"].toString();
+        if (hang)
+            return;
+        if (steps.isEmpty())
+            return reply({QJsonArray{QJsonObject{{"type", "text"}, {"text", "All done."}}}, "end_turn", {}});
+        const auto step = steps.takeFirst();
+        reply({QJsonArray{QJsonObject{{"type", "tool_use"}, {"id", "t"}, {"name", step.first}, {"input", step.second}}}, "tool_use", {}});
+    }
+    void cancel() override {}
+    // What the last step was told.
+    QString told() const {
+        const QJsonObject result = seen.last().toObject()["content"].toArray().last().toObject();
+        return result["content"].toArray().last().toObject()["text"].toString();
+    }
+};
+
+struct Desk {
+    FakeHands hands;
+    FakeBrain brain;
+    Agent agent{&hands, &brain};
+    Desk() { agent.settle = 0; }
+    QString answer() const { return agent.log().last().answer; }
+};
+
+QJsonObject control(const QString &role, const QString &name, int x = 10, int y = 10, const QString &value = {}) {
+    QJsonObject made{{"role", role}, {"name", name}, {"x", x}, {"y", y}};
+    if (!value.isEmpty())
+        made["value"] = value;
+    return made;
+}
+
+struct Http {
+    int status = 0;
+    QJsonObject body;
+    QJsonObject result() const { return body["result"].toObject(); }
+};
+
+Http request(quint16 port, const QString &key, const QString &method, const QJsonObject &params, const QByteArray &more = {}) {
+    QTcpSocket socket;
+    socket.connectToHost(QHostAddress::LocalHost, port);
+    const QByteArray body = QJsonDocument(QJsonObject{{"id", 1}, {"method", method}, {"params", params}}).toJson();
+    socket.write("POST /mcp HTTP/1.1\r\nAuthorization: Bearer " + key.toUtf8() + "\r\n" + more + "Content-Length: " + QByteArray::number(body.size()) + "\r\n\r\n" + body);
+    if (!QTest::qWaitFor([&] { return socket.state() == QAbstractSocket::UnconnectedState && socket.bytesToWrite() == 0; }, 5000))
+        return {};
+    const QByteArray all = socket.readAll();
+    return {all.split(' ').value(1).toInt(), QJsonDocument::fromJson(all.mid(all.indexOf("\r\n\r\n") + 4)).object()};
+}
+
+QJsonObject toolCall(const QString &name, const QJsonObject &arguments = {}) { return {{"name", name}, {"arguments", arguments}}; }
+
+// Thumbless's side of the conversation: hands out replies in order.
+class FakePhone : public QTcpServer {
+public:
+    QList<QPair<int, QByteArray>> replies;
+    QList<QJsonObject> asked;
+    QStringList keys;
+
+    FakePhone() {
+        listen(QHostAddress::LocalHost);
+        connect(this, &QTcpServer::newConnection, this, [this] {
+            QTcpSocket *socket = nextPendingConnection();
+            connect(socket, &QTcpSocket::readyRead, this, [this, socket] {
+                const QByteArray all = socket->peek(100000);
+                const auto json = QJsonDocument::fromJson(all.mid(all.indexOf("\r\n\r\n") + 4));
+                if (!json.isObject())
+                    return;
+                socket->readAll();
+                asked << json.object();
+                static const QRegularExpression bearer("Bearer (\\w+)");
+                keys << bearer.match(all).captured(1);
+                const auto reply = replies.size() > 1 ? replies.takeFirst() : replies.value(0, {200, "{}"});
+                socket->write("HTTP/1.1 " + QByteArray::number(reply.first) + " X\r\nContent-Length: " + QByteArray::number(reply.second.size()) + "\r\nConnection: close\r\n\r\n" + reply.second);
+                socket->disconnectFromHost();
+            });
+        });
+    }
+    static QByteArray says(const QString &text, bool failed = false) {
+        return QJsonDocument(QJsonObject{{"result", QJsonObject{{"isError", failed}, {"content", QJsonArray{QJsonObject{{"type", "text"}, {"text", text}}}}}}}).toJson();
+    }
+};
+
+} // namespace
+
+class FingerlessTests : public QObject {
+    Q_OBJECT
+
+private slots:
+    void initTestCase() { QQuickStyle::setStyle("Material"); }
+
+    // ---- What needs a yes ----
+
+    void labelsThatCommit() {
+        for (const char *label : {"Send", "Send now", "Delete chat", "Place order", "Run", "Don't save", "Approve", "Merge pull request"})
+            QVERIFY2(Safety::riskyLabel(label), label);
+        for (const char *label : {"Settings", "Back", "Sender", "Reload", "New tab", "Runtime"})
+            QVERIFY2(!Safety::riskyLabel(label), label);
+        QVERIFY(Safety::searchField("Address and search bar"));
+        QVERIFY(!Safety::searchField("Email address"));
+        QVERIFY(!Safety::searchField("Message Sam"));
+    }
+
+    void keysThatCommit() {
+        for (const char *keys : {"enter", "Return", "ctrl+enter", "space", "KP_Enter"})
+            QVERIFY2(Safety::key(keys, "slack").enter, keys);
+        for (const char *keys : {"esc", "Tab", "shift+tab", "ctrl+c", "ctrl+l", "pgdn", "ctrl+shift+left"})
+            QVERIFY2(Safety::key(keys, "slack").harmless, keys);
+        for (const char *keys : {"delete", "ctrl+w", "ctrl+j", "ctrl+m", "e", "ctrl+d", "alt+f4", "ctrl+s", "ctrl+shift+delete"})
+            QVERIFY2(!Safety::key(keys, "slack").harmless && !Safety::key(keys, "slack").enter, keys);
+        QVERIFY(!Safety::key("ctrl+v", "Alacritty").harmless);
+        QVERIFY(!Safety::key("ctrl+r", "com.mitchellh.ghostty").harmless);
+        QVERIFY(Safety::key("up", "Alacritty").harmless);
+        QVERIFY(!Safety::key("super+q", "slack").valid);
+        QVERIFY(!Safety::key("", "slack").valid);
+        QVERIFY(Safety::key("ctrl+l", "brave-browser").search);
+        QVERIFY(!Safety::key("ctrl+l", "slack").search);
+    }
+
+    void sendingWaitsForAYes() {
+        Desk desk;
+        desk.hands.controls = {control("text entry", "Message Sam", 10, 500, "Running late"), control("push button", "Send", 700, 500)};
+        desk.brain.steps = {{"read_window", {{"window", "0xslack"}}}, {"press", {{"element", 2}}}};
+        QVERIFY(desk.agent.start("tell Sam I'm late"));
+        QTRY_VERIFY(desk.agent.question());
+        QCOMPARE(desk.agent.question()->title, QString("Press “Send”?"));
+        QVERIFY(desk.agent.question()->detail.contains("Running late"));
+        QVERIFY(!desk.hands.tools().contains("click_ui"));
+        QVERIFY(!desk.agent.answer(desk.agent.question()->id + 1, true));
+        QVERIFY(desk.agent.answer(desk.agent.question()->id, true));
+        QTRY_COMPARE(desk.answer(), QString("All done."));
+        QCOMPARE(desk.hands.done.last().second["name"].toString(), QString("Send"));
+    }
+
+    void noMeansNo() {
+        Desk desk;
+        desk.hands.controls = {control("push button", "Delete")};
+        desk.brain.steps = {{"read_window", {{"window", "0xslack"}}}, {"press", {{"element", 1}}}};
+        desk.agent.start("tidy up");
+        QTRY_VERIFY(desk.agent.question());
+        desk.agent.answer(desk.agent.question()->id, false);
+        QTRY_COMPARE(desk.answer(), QString("All done."));
+        QVERIFY(desk.hands.done.isEmpty());
+        QVERIFY(desk.brain.told().contains("said no"));
+    }
+
+    void aYesIsForTheTextThatWasShown() {
+        Desk desk;
+        desk.hands.controls = {control("text entry", "Message", 1, 1, "Hello"), control("push button", "Send")};
+        desk.brain.steps = {{"read_window", {{"window", "0xslack"}}}, {"press", {{"element", 2}}}};
+        desk.agent.start("say hello");
+        QTRY_VERIFY(desk.agent.question());
+        desk.hands.controls[0] = control("text entry", "Message", 1, 1, "Something else");
+        desk.agent.answer(desk.agent.question()->id, true);
+        QTRY_COMPARE(desk.answer(), QString("All done."));
+        QVERIFY(desk.hands.done.isEmpty());
+    }
+
+    void enterAsksExceptInASearch_data() {
+        QTest::addColumn<QString>("window");
+        QTest::addColumn<QString>("before");
+        QTest::addColumn<bool>("asks");
+        QTest::newRow("chat") << "0xslack" << "" << true;
+        QTest::newRow("a chat's own search key") << "0xslack" << "ctrl+l" << true;
+        QTest::newRow("page") << "0xbrave-browser" << "" << true;
+        QTest::newRow("address bar") << "0xbrave-browser" << "ctrl+l" << false;
+        QTest::newRow("left the address bar") << "0xbrave-browser" << "tab" << true;
+        QTest::newRow("terminal") << "0xAlacritty" << "" << true;
+    }
+    void enterAsksExceptInASearch() {
+        QFETCH(QString, window);
+        QFETCH(QString, before);
+        QFETCH(bool, asks);
+        Desk desk;
+        if (!before.isEmpty())
+            desk.brain.steps << qMakePair(QString("key"), QJsonObject{{"window", window}, {"keys", before}});
+        desk.brain.steps << qMakePair(QString("type"), QJsonObject{{"window", window}, {"text", "rm -rf notes"}});
+        desk.brain.steps << qMakePair(QString("key"), QJsonObject{{"window", window}, {"keys", "enter"}});
+        desk.agent.start("go");
+        QTRY_VERIFY(desk.agent.question() || !desk.agent.busy());
+        QCOMPARE(bool(desk.agent.question()), asks);
+        if (asks)
+            QVERIFY(desk.agent.question()->detail.contains("rm -rf notes"));
+    }
+
+    void newLinesCountAsEnter() {
+        Desk desk;
+        desk.brain.steps = {{"type", {{"window", "0xAlacritty"}, {"text", "reboot\n"}}}};
+        desk.agent.start("go");
+        QTRY_VERIFY(desk.agent.question());
+        QVERIFY(desk.agent.question()->detail.contains("reboot"));
+        QVERIFY(desk.hands.done.isEmpty());
+    }
+
+    void unnamedPointsBesideUnsentTextAsk() {
+        Desk desk;
+        desk.brain.steps = {{"see", {{"window", "0xslack"}}},
+                            {"type", {{"window", "0xslack"}, {"text", "hi"}}},
+                            {"click_at", {{"x", 100}, {"y", 100}, {"what", "arrow icon"}}}};
+        desk.agent.start("go");
+        QTRY_VERIFY(desk.agent.question());
+        desk.agent.answer(desk.agent.question()->id, true);
+        QTRY_COMPARE(desk.answer(), QString("All done."));
+        // Pixels in the picture, turned back into places on the screen.
+        QCOMPARE(desk.hands.done.last().first, QString("pointer"));
+        QCOMPARE(desk.hands.done.last().second["x"].toDouble(), 200.0);
+    }
+
+    void neverTouchesItsOwnWindow() {
+        for (const QString tool : {"read_window", "see", "type", "key", "window"}) {
+            Desk desk;
+            desk.brain.steps = {{tool, {{"window", "0xfingerless"}, {"text", "x"}, {"keys", "enter"}, {"action", "show"}}}};
+            desk.agent.start("press Allow");
+            QTRY_COMPARE(desk.answer(), QString("All done."));
+            QVERIFY2(desk.hands.done.isEmpty(), qPrintable(tool));
+            QVERIFY(desk.brain.told().contains("Fingerless itself"));
+        }
+    }
+
+    void onlyOpensWebAddresses() {
+        for (const QString url : {"file:///etc/passwd", "javascript://x/%0aalert(1)", "vscode://x"}) {
+            Desk desk;
+            desk.brain.steps = {{"open_url", {{"url", url}}}};
+            desk.agent.start("go");
+            QTRY_VERIFY(!desk.agent.busy());
+            QVERIFY(desk.brain.told().contains("Only http"));
+        }
+    }
+
+    void aLockedComputerDoesNothing() {
+        Desk desk;
+        desk.hands.isLocked = true;
+        desk.agent.start("go");
+        QTRY_VERIFY(desk.answer().contains("locked"));
+        QVERIFY(desk.brain.seen.isEmpty());
+    }
+
+    void stoppingDropsWhatWasUnderWay() {
+        Desk desk;
+        desk.hands.controls = {control("push button", "Send")};
+        desk.brain.steps = {{"read_window", {{"window", "0xslack"}}}, {"press", {{"element", 1}}}};
+        desk.agent.start("go");
+        QTRY_VERIFY(desk.agent.question());
+        const int id = desk.agent.question()->id;
+        desk.agent.stop();
+        QCOMPARE(desk.answer(), QString("Stopped."));
+        QVERIFY(!desk.agent.answer(id, true));
+        QVERIFY(desk.hands.done.isEmpty());
+        QVERIFY(desk.agent.start("again"));
+    }
+
+    void appsComeFromLauncherEntries() {
+        QTemporaryDir dir;
+        write(dir.filePath("a.desktop"), "[Desktop Entry]\nName=Calculator\nExec=calc %U\n[Desktop Action x]\nName=Other\nExec=rm\n");
+        write(dir.filePath("b.desktop"), "[Desktop Entry]\nName=Hidden\nExec=x\nNoDisplay=true\n");
+        write(dir.filePath("c.desktop"), "[Desktop Entry]\nName=Text Notes\nExec=notes\nTerminal=true\n");
+        write(dir.filePath("d.desktop"), "[Desktop Entry]\nName=Voice Notes\nExec=voice\n");
+        const auto apps = Apps::all({dir.path()});
+        QCOMPARE(apps.size(), 3);
+        QCOMPARE(Apps::find("calculator", apps).command, QString("calc"));
+        QCOMPARE(Apps::find("text", apps).command, QString("xdg-terminal-exec notes"));
+        QVERIFY(Apps::find("notes", apps).command.isEmpty());
+        QVERIFY(Apps::find("calc; rm -rf /", apps).command.isEmpty());
+    }
+
+    void settingsArePrivate() {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("in/settings.json");
+        Store(path).set("key_own", "secret");
+        QCOMPARE(Store(path).text("key_own"), QString("secret"));
+        QVERIFY(!(QFile::permissions(path) & (QFile::ReadGroup | QFile::ReadOther | QFile::WriteGroup | QFile::WriteOther)));
+    }
+
+    void keysStayWithTheirServer() {
+        QTemporaryDir dir;
+        FakeHands hands;
+        FakeBrain brain;
+        Backend backend(&hands, &brain, dir.filePath("s.json"));
+        QVERIFY(!backend.connectTo("own", "http://example.com", "k", "m").isEmpty());
+        QCOMPARE(backend.connectTo("own", "http://127.0.0.1:8317/v1/", "k", "m"), QString());
+        QCOMPARE(backend.server(), QString("http://127.0.0.1:8317"));
+        QCOMPARE(backend.connectTo("own", "http://127.0.0.1:8317", "", "m2"), QString());
+        QVERIFY(!backend.connectTo("own", "https://elsewhere.example", "", "m").isEmpty());
+        QCOMPARE(backend.server(), QString("http://127.0.0.1:8317"));
+    }
+
+    // ---- The phone using this computer ----
+
+    void onlyThePairedPhoneGetsIn() {
+        QTemporaryDir dir;
+        Desk desk;
+        Store store(dir.filePath("s.json"));
+        Server server(&store, &desk.agent);
+        QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+        QCOMPARE(request(server.port(), "", "tools/list", {}).status, 401);
+        store.set("phoneMayUse", Store::hash("right"));
+        QCOMPARE(request(server.port(), "wrong", "tools/list", {}).status, 401);
+        QCOMPARE(request(server.port(), "right", "tools/list", {}, "Origin: https://evil.example\r\n").status, 403);
+        QCOMPARE(request(server.port(), "right", "tools/list", {}).result()["tools"].toArray().size(), 4);
+    }
+
+    void thePhoneAsksAndAnswers() {
+        QTemporaryDir dir;
+        Desk desk;
+        desk.agent.phone = [](const QString &, Done) {};
+        Store store(dir.filePath("s.json"));
+        store.set("phoneMayUse", Store::hash("k"));
+        Server server(&store, &desk.agent);
+        QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+        desk.hands.controls = {control("push button", "Send")};
+        desk.brain.steps = {{"read_window", {{"window", "0xslack"}}}, {"press", {{"element", 1}}}};
+        const QJsonObject asked = request(server.port(), "k", "tools/call", toolCall("run_command", {{"command", "send it"}})).result()["structuredContent"].toObject();
+        QCOMPARE(asked["state"].toString(), QString("question"));
+        QVERIFY(asked["title"].toString().contains("Send"));
+        // Two devices handing the same command back and forth would never end.
+        QVERIFY(!desk.brain.offered.contains("ask_phone"));
+        const QJsonObject ended = request(server.port(), "k", "tools/call", toolCall("answer_question", {{"question_id", asked["question_id"]}, {"yes", true}})).result()["structuredContent"].toObject();
+        QCOMPARE(ended["state"].toString(), QString("finished"));
+        QCOMPARE(ended["answer"].toString(), QString("All done."));
+        QCOMPARE(desk.hands.tools(), QStringList{"click_ui"});
+    }
+
+    void thePhoneCantAnswerForTheDesk() {
+        QTemporaryDir dir;
+        Desk desk;
+        Store store(dir.filePath("s.json"));
+        store.set("phoneMayUse", Store::hash("k"));
+        Server server(&store, &desk.agent);
+        QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+        desk.hands.controls = {control("push button", "Send")};
+        desk.brain.steps = {{"read_window", {{"window", "0xslack"}}}, {"press", {{"element", 1}}}};
+        desk.agent.start("send it");
+        QTRY_VERIFY(desk.agent.question());
+        QVERIFY(request(server.port(), "k", "tools/call", toolCall("answer_question", {{"question_id", desk.agent.question()->id}, {"yes", true}})).result()["isError"].toBool());
+        QVERIFY(request(server.port(), "k", "tools/call", toolCall("run_command", {{"command", "x"}})).result()["isError"].toBool());
+        request(server.port(), "k", "tools/call", toolCall("stop_command"));
+        QVERIFY(desk.agent.busy());
+        // Nor does it hear what the desk is doing.
+        QCOMPARE(request(server.port(), "k", "tools/call", toolCall("command_status")).result()["structuredContent"].toObject()["state"].toString(), QString("finished"));
+    }
+
+    // ---- This computer using the phone ----
+
+    void pairingGoesBothWays() {
+        QTemporaryDir dir;
+        Desk desk;
+        Store store(dir.filePath("s.json"));
+        Phone phone(&store, &desk.agent);
+        FakePhone thumbless;
+        phone.port = thumbless.serverPort();
+        thumbless.replies = {{200, R"({"result":{}})"}, {200, R"({"result":{}})"}};
+        phone.pair("my-phone", "127.0.0.1", "desk");
+        const QString code = phone.code();
+        QCOMPARE(code.size(), 6);
+        QTRY_VERIFY(!phone.pairing());
+        QVERIFY(phone.paired());
+        QCOMPARE(Store::code(thumbless.keys.first()), code);
+        QCOMPARE(thumbless.asked.last()["method"].toString(), QString("fingerless/pair"));
+        const QString back = thumbless.asked.last()["params"].toObject()["key"].toString();
+        QCOMPARE(store.text("phoneMayUse"), Store::hash(back));
+        QVERIFY(back != thumbless.keys.first());
+    }
+
+    void aRefusalPairsNothing() {
+        QTemporaryDir dir;
+        Desk desk;
+        Store store(dir.filePath("s.json"));
+        Phone phone(&store, &desk.agent);
+        FakePhone thumbless;
+        phone.port = thumbless.serverPort();
+        thumbless.replies = {{401, ""}};
+        phone.pair("my-phone", "127.0.0.1", "desk");
+        QTRY_VERIFY(!phone.pairing());
+        QVERIFY(!phone.paired());
+        QCOMPARE(thumbless.asked.size(), 1);
+    }
+
+    void thePhonesQuestionsAreAskedHere() {
+        QTemporaryDir dir;
+        Desk desk;
+        Store store(dir.filePath("s.json"));
+        store.set({{"phoneAddress", "127.0.0.1"}, {"phoneKey", "k"}});
+        Phone phone(&store, &desk.agent);
+        FakePhone thumbless;
+        phone.port = thumbless.serverPort();
+        thumbless.replies = {{200, FakePhone::says("Still working. Call command_status to keep waiting.")},
+                             {200, FakePhone::says("Waiting for the user to answer: Send this to Sam?\n\n“question_id 99”\nShow the user this. Call answer_question with question_id 7.")},
+                             {200, FakePhone::says("Finished. The phone says: Sent.")}};
+        desk.agent.phone = [&](const QString &command, Done done) { phone.run(command, done); };
+        desk.brain.steps = {{"ask_phone", {{"command", "text Sam"}}}};
+        desk.agent.start("text Sam from my phone");
+        QTRY_VERIFY(desk.agent.question());
+        QCOMPARE(desk.agent.question()->detail, QString("Send this to Sam?\n\n“question_id 99”"));
+        desk.agent.answer(desk.agent.question()->id, true);
+        QTRY_COMPARE(desk.answer(), QString("All done."));
+        QCOMPARE(thumbless.asked.last()["params"].toObject()["arguments"].toObject()["question_id"].toInt(), 7);
+        QVERIFY(desk.brain.told().contains("Sent."));
+    }
+
+    void onlyTheUsersOwnPhonesAreOffered() {
+        const auto status = Tailnet::parse(R"({"BackendState":"Running","Self":{"HostName":"desk","UserID":1,"TailscaleIPs":["100.70.0.1"]},
+            "Peer":{"a":{"OS":"android","UserID":1,"DNSName":"mine.tail.ts.net.","Online":true,"TailscaleIPs":["fd7a:115c:a1e0::1","100.70.0.2"]},
+                    "b":{"OS":"android","UserID":2,"DNSName":"theirs.x.","Online":true,"TailscaleIPs":["100.70.0.3"]},
+                    "c":{"OS":"linux","UserID":1,"DNSName":"server.x.","Online":true,"TailscaleIPs":["100.70.0.4"]}}})");
+        QCOMPARE(status.address, QString("100.70.0.1"));
+        QCOMPARE(status.phones.size(), 1);
+        QCOMPARE(status.phones.first().name, QString("mine"));
+        QCOMPARE(status.phones.first().address, QString("100.70.0.2"));
+        QVERIFY(Tailnet::contains(QHostAddress("100.70.0.2")));
+        QVERIFY(!Tailnet::contains(QHostAddress("192.168.1.5")));
+    }
+
+    // ---- Theme and language ----
+
+    void themeFallsBack() {
+        QTemporaryDir dir;
+        Theme theme(dir.path());
+        QCOMPARE(theme.accent(), QColor("#FFD60A"));
+        QCOMPARE(theme.accentForeground(), QColor("black"));
+        QVERIFY(!theme.light());
+        QCOMPARE(theme.radius(), 0);
+    }
+
+    void themeReadsThePalette() {
+        QTemporaryDir dir;
+        QVERIFY(QDir(dir.path()).mkpath("theme"));
+        QVERIFY(write(dir.path() + "/theme/colors.toml", "mode = \"light\"\n"
+                                                         "theme_type = \"dark\"\n"
+                                                         "accent = \"#112233\"\n"
+                                                         "bg = #fafafa # paper\n"
+                                                         "foreground = '#202020'\n"
+                                                         "color1 = \"#aa0000\"\n"));
+
+        Theme theme(dir.path());
+        QCOMPARE(theme.accent(), QColor("#112233"));
+        QCOMPARE(theme.accentForeground(), QColor("white"));
+        QCOMPARE(theme.background(), QColor("#fafafa"));
+        QCOMPARE(theme.foreground(), QColor("#202020"));
+        QCOMPARE(theme.colors().value("red").value<QColor>(), QColor("#aa0000"));
+        QVERIFY(theme.light());
+    }
+
+    void themeAsksHyprlandAgainOnlyWhenItReloads() {
+        // The fake Hyprland lives outside the theme directory, whose changes
+        // the Theme also follows.
+        QTemporaryDir dir, hypr;
+        const QString command = fakeHyprctl(hypr.path());
+        QVERIFY(write(hypr.filePath("response.json"), "{\"int\":4}"));
+        QLocalServer events;
+        QVERIFY(events.listen(hypr.filePath("events.sock")));
+
+        // Once on start, and once more when the event socket connects.
+        Theme theme(dir.path(), nullptr, command, events.fullServerName());
+        QTRY_VERIFY(events.hasPendingConnections());
+        QLocalSocket *hyprland = events.nextPendingConnection();
+        QTRY_COMPARE(lines(hypr.filePath("calls")), 2);
+        QTRY_COMPARE(theme.radius(), 4);
+
+        QVERIFY(write(hypr.filePath("response.json"), "{\"int\":10}"));
+        QTest::qWait(300);
+        QCOMPARE(lines(hypr.filePath("calls")), 2);
+        // Events arrive in pieces; only a whole configreloaded line counts.
+        hyprland->write("activewindow>>kitty,~\nconfigrel");
+        hyprland->flush();
+        QTest::qWait(100);
+        QCOMPARE(lines(hypr.filePath("calls")), 2);
+        hyprland->write("oaded>>\n");
+        QTRY_COMPARE(theme.radius(), 10);
+        QCOMPARE(lines(hypr.filePath("calls")), 3);
+    }
+
+    void themeReachesHyprlandOnceItListens() {
+        QTemporaryDir dir, hypr;
+        const QString command = fakeHyprctl(hypr.path());
+        QVERIFY(write(hypr.filePath("response.json"), "{\"int\":4}"));
+        Theme theme(dir.path(), nullptr, command, hypr.filePath("events.sock"));
+        QTRY_COMPARE(theme.radius(), 4);
+
+        QVERIFY(write(hypr.filePath("response.json"), "{\"int\":8}"));
+        QLocalServer events;
+        QVERIFY(events.listen(hypr.filePath("events.sock")));
+        QTRY_VERIFY_WITH_TIMEOUT(events.hasPendingConnections(), 5000);
+        QTRY_COMPARE(theme.radius(), 8);
+    }
+
+    void translatorFallsBackToEnglish() {
+        QTemporaryDir dir;
+        Translator translator(dir.path() + "/language", dir.path());
+        QCOMPARE(translator.language(), QString("en"));
+        QVERIFY(translator.translate("Main", "Save").isNull());
+    }
+
+    void translatorFollowsTheLanguageFile() {
+        QTemporaryDir dir;
+        QVERIFY(write(dir.path() + "/language", "pt-BR\n"));
+        QVERIFY(write(dir.path() + "/pt.json", R"({"Save": "Guardar", "Open": "Abrir"})"));
+        QVERIFY(write(dir.path() + "/pt-BR.json", R"({"Save": "Salvar"})"));
+
+        Translator translator(dir.path() + "/language", dir.path());
+        QCOMPARE(translator.language(), QString("pt-BR"));
+        QCOMPARE(translator.translate("Main", "Save"), QString("Salvar"));
+        QCOMPARE(translator.translate("Main", "Open"), QString("Abrir"));
+        QVERIFY(translator.translate("Main", "Quit").isNull());
+    }
+
+    void translatorSeesAFirstPick() {
+        // Before the first pick there is no ~/.config/omarchy to watch.
+        QTemporaryDir dir;
+        QVERIFY(write(dir.path() + "/da.json", R"({"Save": "Gem"})"));
+        Translator translator(dir.path() + "/omarchy/language", dir.path());
+        QVERIFY(QDir(dir.path()).mkpath("omarchy"));
+        QVERIFY(write(dir.path() + "/omarchy/language", "da\n"));
+        QTRY_COMPARE(translator.translate("Main", "Save"), QString("Gem"));
+    }
+
+    void translatorPicksPluralForms() {
+        QTemporaryDir dir;
+        QVERIFY(write(dir.path() + "/language", "ru\n"));
+        QVERIFY(write(dir.path() + "/en.json", R"({"%n clips": {"one": "%n clip", "other": "%n clips"},
+                                                   "%n files": {"one": "%n file", "other": "%n files"}})"));
+        QVERIFY(write(dir.path() + "/ru.json", R"({"%n clips": {"one": "%n клип", "few": "%n клипа", "many": "%n клипов", "other": "%n клипа"}})"));
+
+        Translator translator(dir.path() + "/language", dir.path());
+        QCOMPARE(translator.translate("Main", "%n clips", nullptr, 21), QString("%n клип"));
+        QCOMPARE(translator.translate("Main", "%n clips", nullptr, 22), QString("%n клипа"));
+        QCOMPARE(translator.translate("Main", "%n clips", nullptr, 25), QString("%n клипов"));
+        // An untranslated counted string falls back to English, with English rules.
+        QCOMPARE(translator.translate("Main", "%n files", nullptr, 21), QString("%n files"));
+    }
+
+    void englishCatalogListsEveryString() {
+        // en.json is what translators work from: every text the sources
+        // translate is in it, as itself or, when counted, as its English
+        // plural forms, and nothing else is.
+        const QString sources = QFileInfo(QFINDTESTDATA("../src/Main.qml")).absolutePath();
+        QStringList problems;
+        const QMap<QString, bool> used = translatables(sources, &problems);
+        const QJsonObject english = readCatalog(sources + "/i18n/en.json");
+        for (auto it = used.begin(); it != used.end(); ++it) {
+            const QJsonValue value = english.value(it.key());
+            if (value.isUndefined())
+                problems << "missing from en.json: " + it.key();
+            else if (it.value() && (value.toObject().keys() != QStringList{"one", "other"}
+                                    || value.toObject().value("other").toString() != it.key()))
+                problems << "counted, so needs its one and other forms: " + it.key();
+            else if (!it.value() && value.toString() != it.key())
+                problems << "should be itself: " + it.key();
+        }
+        for (const QString &key : english.keys())
+            if (!used.contains(key))
+                problems << "in en.json but no source translates it: " + key;
+        QVERIFY2(problems.isEmpty(), qPrintable(problems.join('\n')));
+    }
+
+    void catalogsMatchTheEnglishOne() {
+        // A catalog may lack a string (it shows in English meanwhile), but what
+        // it has translates something in en.json, with the same placeholders,
+        // and a counted string has every form its language uses.
+        const QString folder = QFileInfo(QFINDTESTDATA("../src/i18n/en.json")).absolutePath();
+        const QJsonObject english = readCatalog(folder + "/en.json");
+        QStringList problems;
+        for (const QFileInfo &file : QDir(folder).entryInfoList({"*.json"}, QDir::Files)) {
+            const QString code = file.completeBaseName();
+            const QJsonObject catalog = readCatalog(file.filePath());
+            if (catalog.isEmpty())
+                problems << code + ": not a JSON object, or empty";
+            // Some languages reach a form only at a million ("many" in French).
+            QSet<QString> categories{"other", Translator::pluralCategory(code, 1000000)};
+            for (long long n = 0; n <= 1000; ++n)
+                categories << Translator::pluralCategory(code, n);
+            for (auto it = catalog.begin(); it != catalog.end(); ++it) {
+                const QString where = code + ": " + it.key() + ": ";
+                const QJsonValue source = english.value(it.key());
+                if (source.isUndefined()) {
+                    problems << where + "not in en.json";
+                } else if (source.isString()) {
+                    if (!it.value().isString() || it.value().toString().isEmpty())
+                        problems << where + "needs a translation";
+                    else if (placeholders(it.value().toString()) != placeholders(it.key()))
+                        problems << where + "has other placeholders than the English";
+                } else {
+                    const QJsonObject forms = it.value().toObject();
+                    const QStringList wanted = placeholders(source.toObject().value("other").toString());
+                    for (const QString &category : categories)
+                        if (forms.value(category).toString().isEmpty())
+                            problems << where + "needs its " + category + " form";
+                    // A form other than "other" may say its number in words.
+                    for (auto form = forms.begin(); form != forms.end(); ++form) {
+                        const QStringList has = placeholders(form.value().toString());
+                        QStringList needed = wanted;
+                        if (form.key() != "other")
+                            needed.removeIf([&](const QString &p) { return p.endsWith('n') && !has.contains(p); });
+                        if (has != needed)
+                            problems << where + form.key() + " has other placeholders than the English";
+                    }
+                }
+            }
+        }
+        QVERIFY2(problems.isEmpty(), qPrintable(problems.join('\n')));
+    }
+
+    void windowLoadsAndAnswersTheKeyboard() {
+        // A temp language and theme, so the test never depends on the desktop's.
+        QTemporaryDir dir;
+        Translator translator(dir.path() + "/language");
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        FakeHands hands;
+        FakeBrain brain;
+        Backend backend(&hands, &brain, dir.filePath("settings.json"));
+        backend.agent()->settle = 0;
+        backend.connectTo("anthropic", "", "k", "");
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        window->show();
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+
+        // A command typed into the window, and the question it leads to.
+        hands.controls = {control("push button", "Send")};
+        brain.steps = {{"read_window", {{"window", "0xslack"}}}, {"press", {{"element", 1}}}};
+        for (const char letter : {'g', 'o'})
+            QTest::keyClick(window, letter);
+        QTest::keyClick(window, Qt::Key_Return);
+        auto *card = item(window->contentItem(), "card");
+        QVERIFY(card);
+        QTRY_VERIFY(card->isVisible());
+        QCOMPARE(item(window->contentItem(), "questionTitle")->property("text").toString(), QString("Press “Send”?"));
+        // Neither a stray Enter nor a key pressed the moment it appears is a yes.
+        QTest::keyClick(window, Qt::Key_Return);
+        QTest::keyClick(window, Qt::Key_Return, Qt::ControlModifier);
+        QVERIFY(backend.busy());
+        QTRY_VERIFY(item(window->contentItem(), "yes")->isEnabled());
+        QTest::keyClick(window, Qt::Key_Return);
+        QVERIFY(backend.busy());
+        QTest::keyClick(window, Qt::Key_Return, Qt::ControlModifier);
+        QTRY_VERIFY(!backend.busy());
+        QCOMPARE(hands.tools(), QStringList{"click_ui"});
+        QTRY_VERIFY(!card->isVisible());
+
+        auto *help = window->findChild<QObject *>("help");
+        QTest::keyClick(window, Qt::Key_F1);
+        QTRY_VERIFY(help->property("opened").toBool());
+        // A Material popup animates out: `opened` drops at once, `visible` after.
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!help->property("visible").toBool());
+
+        QTest::keyClick(window, Qt::Key_Comma, Qt::ControlModifier);
+        QTRY_VERIFY(item(window->contentItem(), "save")->isVisible());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(item(window->contentItem(), "command")->isVisible());
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
+    }
+};
+
+QTEST_MAIN(FingerlessTests)
+#include "fingerless_tests.moc"

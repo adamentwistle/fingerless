@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Fingerless
+Comment=Operate any app by typing or speaking
+Exec=fingerless
+Icon=fingerless
+Terminal=false
+Categories=Utility;
+StartupWMClass=fingerless
