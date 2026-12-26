@@ -29,7 +29,7 @@ Then open Fingerless from the launcher and add your key in Settings. To open it 
 
 ```lua
 o.bind("SUPER + CTRL + J", "Fingerless", "fingerless")
-o.bind("SUPER + CTRL + K", "Speak to Fingerless", "fingerless listen")
+o.bind("SUPER + CTRL + SHIFT + J", "Speak to Fingerless", "fingerless listen")
 ```
 
 `fingerless run "open the calculator"` runs a command from a script or a terminal.
