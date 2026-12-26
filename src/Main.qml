@@ -33,11 +33,13 @@ ApplicationWindow {
         if (backend.run(command.text))
             command.text = ""
     }
+    // Qt.exit, because Qt.quit asks the window to close first, which may only
+    // hide it.
     function leave() {
         if (backend.staysOn())
             win.hide()
         else
-            Qt.quit()
+            Qt.exit(0)
     }
     function showSettings(on) {
         settings = on
@@ -51,7 +53,7 @@ ApplicationWindow {
     onVisibleChanged: if (visible && !settings) command.forceActiveFocus()
 
     Shortcut { sequences: ["F1", "Ctrl+?"]; onActivated: help.opened ? help.close() : help.open() }
-    Shortcut { sequence: "Ctrl+Q"; onActivated: Qt.quit() }
+    Shortcut { sequence: "Ctrl+Q"; onActivated: Qt.exit(0) }
     Shortcut { sequence: "Ctrl+W"; onActivated: win.leave() }
     Shortcut { sequence: "Ctrl+N"; enabled: !backend.busy; onActivated: backend.startFresh() }
     Shortcut { sequence: "Ctrl+M"; enabled: !win.asking; onActivated: backend.toggleListening() }
@@ -98,7 +100,7 @@ ApplicationWindow {
                 ColumnLayout {
                     Layout.fillWidth: true
                     spacing: 0
-                    Label { text: win.settings ? qsTr("Settings") : "Fingerless"; font.pixelSize: 16; font.weight: Font.DemiBold }
+                    Label { Layout.fillWidth: true; text: win.settings ? qsTr("Settings") : "Fingerless"; font.pixelSize: 16; font.weight: Font.DemiBold }
                     Label {
                         Layout.fillWidth: true
                         visible: backend.phoneName !== ""

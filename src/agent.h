@@ -51,8 +51,6 @@ public:
 
     // Hands a command to the paired phone. Unset while there is none.
     std::function<void(const QString &, Done)> phone;
-    // Moves our own window off what is about to be clicked, and back.
-    std::function<void(bool)> stepAside;
     // Milliseconds an app gets to react before it is read again.
     int settle = 500;
 
@@ -87,10 +85,10 @@ private:
 
     void windows(std::function<void(const QJsonArray &, const QString &)> then);
     void withWindow(const QString &address, Done failed, std::function<void(const QJsonObject &)> then);
-    void read(const QString &window, const QString &name, int offset, Done done);
+    void read(const QString &window, const QString &name, int offset, bool words, Done done);
     void report(const QString &note, const QString &window, Done done);
     void typedText(const QString &window, std::function<void(const QString &)> then);
-    void approve(const QJsonObject &window, const QString &what, bool needed, Done failed, std::function<void()> then);
+    void approve(const QJsonObject &window, const QString &what, const QString &why, bool needed, Done failed, std::function<void()> then);
 
     void openApp(const QJsonObject &input, Done done);
     void openUrl(const QJsonObject &input, Done done);

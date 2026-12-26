@@ -1,7 +1,7 @@
 #include "agent.h"
 
-#include <QDesktopServices>
 #include <QJsonDocument>
+#include <QLoggingCategory>
 #include <QProcess>
 #include <QTimer>
 #include <QUrl>
@@ -9,6 +9,10 @@
 
 #include "apps.h"
 #include "safety.h"
+
+// Off unless asked for with QT_LOGGING_RULES="fingerless.steps.debug=true", since it
+// repeats what is on screen.
+Q_LOGGING_CATEGORY(steps, "fingerless.steps", QtWarningMsg)
 
 namespace {
 
@@ -125,6 +129,8 @@ void Agent::execute(const QJsonArray &calls, int index, QJsonArray results) {
             return finish(tr("The computer was locked, so I stopped."));
         }
         perform(call["name"].toString(), call["input"].toObject(), live([this, calls, index, results, call](const Outcome &outcome) mutable {
+            qCDebug(steps).noquote() << call["name"].toString() << QJsonDocument(call["input"].toObject()).toJson(QJsonDocument::Compact)
+                                     << (outcome.failed ? "FAILED" : "ok") << outcome.text.left(1500);
             QJsonArray content;
             if (!outcome.image.isEmpty())
                 content << QJsonObject{{"type", "image"},
@@ -163,8 +169,6 @@ void Agent::stop() {
         return;
     m_brain->cancel();
     m_messages = {}; // It may end mid-step, which the model would refuse to carry on from.
-    if (stepAside)
-        stepAside(false);
     finish(tr("Stopped."));
 }
 
@@ -214,12 +218,13 @@ void Agent::withdraw() {
 }
 
 // Asks first when it is needed, and checks nothing changed while the user read it.
-void Agent::approve(const QJsonObject &window, const QString &what, bool needed, Done failed, std::function<void()> then) {
+void Agent::approve(const QJsonObject &window, const QString &what, const QString &why, bool needed, Done failed, std::function<void()> then) {
     if (!needed)
         return then();
     const QString address = window["address"].toString();
     typedText(address, [=, this](const QString &typed) {
-        const QString detail = tr("In %1").arg(named(window)) + (typed.isEmpty() ? QString() : "\n\n" + shorten(typed, 700));
+        // The title and the text are facts. The model's own account of it is marked as such.
+        const QString detail = tr("In %1").arg(named(window)) + (why.isEmpty() ? QString() : "\n" + tr("To: %1").arg(shorten(why.simplified(), 160))) + (typed.isEmpty() ? QString() : "\n\n" + shorten(typed, 700));
         ask(what, detail, tr("Allow"), [=, this](bool yes) {
             if (!yes)
                 return failed(bad("The user said no. Stop here and ask what they would like instead."));
@@ -291,12 +296,14 @@ void Agent::withWindow(const QString &address, Done failed, std::function<void(c
     });
 }
 
-void Agent::read(const QString &window, const QString &name, int offset, Done done) {
+void Agent::read(const QString &window, const QString &name, int offset, bool words, Done done) {
     QJsonObject input{{"window", window}};
     if (!name.isEmpty())
         input["name"] = name;
     if (offset > 0)
         input["offset"] = offset;
+    if (words)
+        input["actionable"] = false;
     m_hands->call("ui", input, live([this, window, done](const Outcome &outcome) {
         m_elements.clear();
         if (outcome.failed)
@@ -313,11 +320,13 @@ void Agent::read(const QString &window, const QString &name, int offset, Done do
                 continue;
             }
             m_elements << Element{window, found["name"].toString(), found["role"].toString(), found["x"].toDouble(), found["y"].toDouble()};
-            QString line = QString("%1. %2 “%3”").arg(m_elements.size()).arg(m_elements.last().role, shorten(m_elements.last().name, 160));
+            QString line = QString("%1. %2 “%3”").arg(m_elements.size()).arg(m_elements.last().role, shorten(m_elements.last().name.simplified(), 160));
             if (found.contains("value"))
                 line += " = " + shorten(found["value"].toVariant().toString(), 300);
             if (found.contains("checked"))
                 line += found["checked"].toBool() ? " (on)" : " (off)";
+            if (found.contains("clickable") && !found["clickable"].toBool())
+                line += " (off screen)";
             lines << line;
         }
         done(good("<screen>\n" + lines.join('\n') + "\n</screen>" + (notes.isEmpty() ? "" : "\n" + notes.join('\n'))));
@@ -335,7 +344,7 @@ void Agent::report(const QString &note, const QString &window, Done done) {
             const QString now = note + "\nOpen windows:\n<screen>\n" + describe(open, active) + "\n</screen>";
             if (!there)
                 return done(good(now));
-            read(window, {}, 0, [now, done](const Outcome &outcome) { done(good(now + "\nControls in that window:\n" + outcome.text)); });
+            read(window, {}, 0, false, [now, done](const Outcome &outcome) { done(good(now + "\nControls in that window:\n" + outcome.text)); });
         });
     }));
 }
@@ -346,7 +355,7 @@ void Agent::perform(const QString &tool, const QJsonObject &input, Done done) {
     const QString address = input["window"].toString();
     if (tool == "read_window") {
         show(tr("Reading the window"));
-        return withWindow(address, done, [=, this](const QJsonObject &) { read(address, input["name"].toString(), input["offset"].toInt(), done); });
+        return withWindow(address, done, [=, this](const QJsonObject &) { read(address, input["name"].toString(), input["offset"].toInt(), input["words"].toBool(), done); });
     }
     if (tool == "open_app")
         return openApp(input, done);
@@ -387,15 +396,23 @@ void Agent::openApp(const QJsonObject &input, Done done) {
         names.sort(Qt::CaseInsensitive);
         return done(bad("No single app fits that name. Installed: " + names.join(", ")));
     }
-    show(tr("Opening %1").arg(app.name));
-    QJsonObject launch{{"command", app.command}, {"wait_s", 12}};
-    if (!input["behind"].toBool())
-        launch["background"] = false;
-    m_hands->call("launch", launch, live([=, this](const Outcome &outcome) {
-        if (outcome.failed)
-            return done(outcome);
-        report(outcome.text, QJsonDocument::fromJson(outcome.text.toUtf8()).object()["address"].toString(), done);
-    }));
+    const auto open = [=, this] {
+        show(tr("Opening %1").arg(app.name));
+        QJsonObject launch{{"command", app.command}, {"wait_s", 12}};
+        if (!input["behind"].toBool())
+            launch["background"] = false;
+        m_hands->call("launch", launch, live([=, this](const Outcome &outcome) {
+            if (outcome.failed)
+                return done(outcome);
+            report(outcome.text, QJsonDocument::fromJson(outcome.text.toUtf8()).object()["address"].toString(), done);
+        }));
+    };
+    // Some launcher entries act at once, such as one that shuts the computer down.
+    if (!Safety::riskyLabel(app.name))
+        return open();
+    ask(tr("Open “%1”?").arg(app.name), {}, tr("Allow"), [=](bool yes) {
+        yes ? open() : done(bad("The user said no. Stop here and ask what they would like instead."));
+    });
 }
 
 void Agent::openUrl(const QJsonObject &input, Done done) {
@@ -467,10 +484,11 @@ void Agent::press(const QJsonObject &input, Done done) {
         const bool field = wanted.role.contains("entry") || wanted.role.contains("text");
         const bool needed = input["commits"].toBool() || (!field && Safety::riskyLabel(wanted.name));
         locate([=, this](int) {
-            approve(window, tr("Press “%1”?").arg(shorten(wanted.name, 60)), needed, done, [=, this] {
+            approve(window, tr("Press “%1”?").arg(shorten(wanted.name, 60)), input["purpose"].toString(), needed, done, [=, this] {
                 show(tr("Pressing %1").arg(shorten(wanted.name, 40)));
                 locate([=, this](int index) {
-                    m_hands->call("click_ui", {{"window", wanted.window}, {"name", wanted.name}, {"index", index}, {"double", input["double"].toBool()}},
+                    // Through the app itself, never the mouse, which would hit whatever is on top: our own window, for one.
+                    m_hands->call("click_ui", {{"window", wanted.window}, {"name", wanted.name}, {"index", index}, {"double", input["double"].toBool()}, {"background", true}},
                                   live([=, this](const Outcome &outcome) {
                                       if (outcome.failed)
                                           return done(outcome);
@@ -525,7 +543,7 @@ void Agent::type(const QJsonObject &input, Done done) {
         if (!words.contains('\n'))
             return go();
         m_typed[address] += words;
-        approve(window, tr("Type this, with its new lines?"), true, done, go);
+        approve(window, tr("Type this, with its new lines?"), QString(), true, done, go);
     });
 }
 
@@ -538,7 +556,7 @@ void Agent::key(const QJsonObject &input, Done done) {
             return done(bad("That isn't a key an app can be sent. Use window for moving windows about."));
         const bool searching = m_searching.contains(address) && !Safety::terminal(program);
         const bool needed = input["commits"].toBool() || (verdict.enter ? !searching : !verdict.harmless);
-        approve(window, verdict.enter && Safety::terminal(program) ? tr("Run this in the terminal?") : tr("Press %1?").arg(keys), needed, done, [=, this] {
+        approve(window, verdict.enter && Safety::terminal(program) ? tr("Run this in the terminal?") : tr("Press %1?").arg(keys), input["purpose"].toString(), needed, done, [=, this] {
             show(tr("Pressing %1").arg(keys));
             m_hands->call("keyboard", {{"action", "key"}, {"window", address}, {"keys", keys}}, live([=, this](const Outcome &outcome) {
                 if (outcome.failed)
@@ -563,11 +581,7 @@ void Agent::point(const QJsonObject &input, bool scroll, Done done) {
     withWindow(picture.window, done, [=, this](const QJsonObject &window) {
         const auto act = [=, this] {
             show(scroll ? tr("Scrolling") : tr("Clicking"));
-            if (stepAside)
-                stepAside(true);
             const Done after = [=, this](const Outcome &outcome) {
-                if (stepAside)
-                    stepAside(false);
                 m_picture.reset();
                 if (outcome.failed)
                     return done(outcome);
@@ -580,15 +594,36 @@ void Agent::point(const QJsonObject &input, bool scroll, Done done) {
                     return after(focused);
                 QTimer::singleShot(350, this, live([=, this] {
                     windows([=, this](const QJsonArray &open, const QString &) {
-                        for (const auto &value : open)
-                            if (value.toObject()["address"].toString() == picture.window && area(value.toObject()) != picture.area)
+                        QJsonObject cover;
+                        for (const auto &value : open) {
+                            const QJsonObject other = value.toObject();
+                            if (other["address"].toString() == picture.window && area(other) != picture.area)
                                 return after(bad("The window moved when it came to the front, so nothing was clicked. Use see again."));
-                        QJsonObject pointer{{"action", scroll ? "scroll" : "click"}, {"x", spot.x()}, {"y", spot.y()}};
-                        if (scroll)
-                            pointer["scroll_dy"] = input["down"].toInt(5);
-                        else
-                            pointer["double"] = input["double"].toBool();
-                        m_hands->call("pointer", pointer, live(after));
+                            if (Safety::ours(other["class"].toString()) && other["floating"].toBool() && area(other).adjusted(-8, -8, 8, 8).contains(spot))
+                                cover = other;
+                        }
+                        const auto click = [=, this] {
+                            QJsonObject pointer{{"action", scroll ? "scroll" : "click"}, {"x", spot.x()}, {"y", spot.y()}};
+                            if (scroll)
+                                pointer["scroll_dy"] = input["down"].toInt(5);
+                            else
+                                pointer["double"] = input["double"].toBool();
+                            m_hands->call("pointer", pointer, live(after));
+                        };
+                        if (cover.isEmpty())
+                            return click();
+                        // Our own window is in the way, so it moves to the side of the target that is further off.
+                        const QRectF ours = area(cover);
+                        const double left = picture.area.left() + 16, right = picture.area.right() - ours.width() - 16;
+                        const double x = spot.x() > picture.area.center().x() ? left : right;
+                        if (QRectF(x, ours.top(), ours.width(), ours.height()).adjusted(-8, -8, 8, 8).contains(spot))
+                            return after(bad("The Fingerless window covers that point and there is no room to move it. Use press or key instead."));
+                        m_hands->call("hypr", {{"action", "place_window"}, {"target", cover["address"]}, {"x", int(x)}, {"y", int(ours.top())}},
+                                      live([=, this](const Outcome &moved) {
+                                          if (moved.failed)
+                                              return after(moved);
+                                          QTimer::singleShot(250, this, live(click));
+                                      }));
                     });
                 }));
             }));
@@ -611,7 +646,7 @@ void Agent::point(const QJsonObject &input, bool scroll, Done done) {
             // Unnamed and next to unsent text is where Send lives.
             const bool needed = input["commits"].toBool() || Safety::riskyLabel(label) || Safety::riskyLabel(input["what"].toString())
                                 || (name.isEmpty() && !m_typed.value(picture.window).isEmpty());
-            approve(window, tr("Click “%1”?").arg(shorten(label, 60)), needed, done, act);
+            approve(window, tr("Click “%1”?").arg(shorten(label, 60)), input["purpose"].toString(), needed, done, act);
         }));
     });
 }
@@ -623,7 +658,7 @@ void Agent::window(const QJsonObject &input, Done done) {
     if (!actions.contains(action))
         return done(bad("Unknown action."));
     withWindow(address, done, [=, this](const QJsonObject &window) {
-        approve(window, tr("Close this window?"), action == "close", done, [=, this] {
+        approve(window, tr("Close this window?"), QString(), action == "close", done, [=, this] {
             show(action == "close" ? tr("Closing the window") : tr("Arranging windows"));
             QJsonObject arguments{{"action", actions[action]}, {"target", address}};
             if (action == "move")
@@ -643,6 +678,7 @@ QJsonArray Agent::tools(bool phone) {
     const QJsonObject window = field("string", "The window's address, such as 0x55e0a4740170");
     const QJsonObject element = field("integer", "The control's number in the latest list");
     const QJsonObject commits = field("boolean", "True if this sends, posts, pays, orders, runs, deletes or can't be undone");
+    const QJsonObject purpose = field("string", "With commits: what it does and to whom, for the user to read after “To:”, such as: send this to Sam Lee");
     QJsonArray all{
         tool("open_app", "Open an installed app by name. If a window of it is already open, use that window instead.",
              {{"name", field("string", "The app's name, such as Calculator")},
@@ -650,22 +686,24 @@ QJsonArray Agent::tools(bool phone) {
              {"name"}),
         tool("open_url", "Open a web address in the user's browser.", {{"url", field("string", "The address")}}, {"url"}),
         tool("read_window", "List a window's controls, with numbers for press and write. Quicker and surer than a picture.",
-             {{"window", window}, {"name", field("string", "Only controls whose name contains this")}, {"offset", field("integer", "Where to carry on in a long list")}},
+             {{"window", window}, {"name", field("string", "Only controls whose name contains this")}, {"words", field("boolean", "True to list its text as well, to read what it says")},
+              {"offset", field("integer", "Where to carry on in a long list")}},
              {"window"}),
         tool("see", "Get a picture of a window, for apps that list no controls or when what matters isn't a control. Without a window, the whole screen.",
              {{"window", window}}, {}),
-        tool("press", "Press a control from the latest list.", {{"element", element}, {"commits", commits}, {"double", field("boolean", "Press twice")}}, {"element"}),
+        tool("press", "Press a control from the latest list.", {{"element", element}, {"commits", commits}, {"purpose", purpose}, {"double", field("boolean", "Press twice")}}, {"element"}),
         tool("write", "Replace the whole contents of a text field from the latest list. Doesn't submit it.",
              {{"element", element}, {"text", field("string", "The full new contents")}}, {"element", "text"}),
         tool("type", "Type at the cursor in a window. Doesn't press Enter. A new line counts as Enter, so avoid them in chats.",
              {{"window", window}, {"text", field("string", "What to type")}}, {"window", "text"}),
         tool("key", "Press a key or a combination in a window.",
-             {{"window", window}, {"keys", field("string", "Such as enter, esc, ctrl+l or pgdn")}, {"commits", commits}}, {"window", "keys"}),
+             {{"window", window}, {"keys", field("string", "Such as enter, esc, ctrl+l or pgdn")}, {"commits", commits}, {"purpose", purpose}}, {"window", "keys"}),
         tool("click_at", "Click a point on the latest picture from see. This brings the window in front of the user, so prefer press.",
              {{"x", field("number", "Pixels from the picture's left")},
               {"y", field("number", "Pixels from the picture's top")},
               {"what", field("string", "What is there, such as Send button")},
               {"commits", commits},
+              {"purpose", purpose},
               {"double", field("boolean", "Click twice")}},
              {"x", "y", "what"}),
         tool("scroll", "Scroll at a point on the latest picture from see.",
@@ -703,5 +741,5 @@ You can call several tools in one turn, and they run in order until one fails, s
 
 If there is an ask_phone tool, use it for texts, calls, phone apps and messages on the phone. Without it, nothing on the phone can be reached: say so if that is what they want.
 
-Keep the final answer short: what was done, not how. Say what actually happened. If you could not finish or could not confirm it worked, say so. Call people they unless the user has said otherwise.)";
+Keep the final answer short, in plain sentences without Markdown: what was done, not how. Say what actually happened. If you could not finish or could not confirm it worked, say so. Call people they unless the user has said otherwise.)";
 }

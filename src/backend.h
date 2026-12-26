@@ -80,8 +80,8 @@ public:
     Agent *agent() { return &m_agent; }
     Store *store() { return &m_store; }
 
-    // Set by main.cpp, once there is a window to move.
-    void setWindow(std::function<void(bool)> stepAside, std::function<bool()> inFront);
+    // Set by main.cpp: whether the user is looking at the window.
+    void setInFront(std::function<bool()> inFront) { m_inFront = std::move(inFront); }
 
 signals:
     void logChanged();

@@ -98,19 +98,14 @@ int main(int argc, char *argv[]) {
     app.setQuitOnLastWindowClosed(false);
     auto *main = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst());
     const auto bringUp = [main] {
-        main->show();
-        main->raise();
-        main->requestActivate();
+        if (main->isActive())
+            return;
+        // A window can't move itself between workspaces or take the keyboard,
+        // but a new one gets both. Not show(), which makes a visible window fill the screen.
+        main->setVisible(false);
+        main->setVisible(true);
     };
-    bool aside = false;
-    backend.setWindow(
-        [main, &aside](bool out) {
-            if (out == aside || (out && !main->isVisible()))
-                return;
-            aside = out;
-            main->setVisible(!out);
-        },
-        [main] { return main->isActive(); });
+    backend.setInFront([main] { return main->isActive(); });
     QObject::connect(&backend, &Backend::wanted, &app, bringUp);
     const auto obey = [&backend, bringUp](const QString &message) {
         if (message == "listen") {
@@ -166,7 +161,7 @@ int main(int argc, char *argv[]) {
         QTimer::singleShot(800 + keys.size() * 300 + delay, &app, [&engine, shot] {
             if (auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst()))
                 window->grabWindow().save(shot);
-            QCoreApplication::quit();
+            QCoreApplication::exit(0);
         });
     }
 

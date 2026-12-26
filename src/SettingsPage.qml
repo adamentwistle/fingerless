@@ -24,6 +24,15 @@ Flickable {
         backend.findPhones()
     }
 
+    // The phone only waits 25 seconds, so the code must be in sight at once.
+    Connections {
+        target: backend
+        function onPhoneChanged() {
+            if (backend.pairingCode !== "")
+                Qt.callLater(() => page.contentY = Math.max(0, Math.min(phoneHeading.y, page.contentHeight - page.height)))
+        }
+    }
+
     component Heading: Label {
         Layout.fillWidth: true
         Layout.topMargin: 18
@@ -104,7 +113,7 @@ Flickable {
             }
         }
 
-        Heading { text: qsTr("Phone") }
+        Heading { id: phoneHeading; text: qsTr("Phone") }
         Note {
             text: backend.phoneName !== ""
                   ? (backend.phoneMayUse ? qsTr("Paired with %1. Ask either one to use the other.").arg(backend.phoneName)
@@ -112,7 +121,7 @@ Flickable {
                   : qsTr("Pair with Thumbless, so you can use your phone from here and this computer from your phone. Both need Tailscale. On the phone, first turn on Settings > Use from my computer.")
         }
         Repeater {
-            model: backend.phoneName === "" ? backend.phones : []
+            model: backend.phoneName === "" && backend.pairingCode === "" ? backend.phones : []
             delegate: RowLayout {
                 required property var modelData
                 Layout.fillWidth: true

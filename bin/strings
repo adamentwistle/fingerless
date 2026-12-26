@@ -1,0 +1,17 @@
+#!/usr/bin/env python3
+"""Rewrites src/i18n/en.json from every qsTr() and tr() in the sources."""
+import json
+import pathlib
+import re
+
+root = pathlib.Path(__file__).resolve().parent.parent / "src"
+found = {}
+for path in sorted(root.iterdir()):
+    if path.suffix not in (".qml", ".cpp", ".h"):
+        continue
+    code = re.sub(r"^\s*//.*$", "", path.read_text(), flags=re.M)
+    for call in re.finditer(r'\b(?:qsTr|tr)\(((?:\s*"(?:[^"\\]|\\.)*")+)(\s*,\s*"")?', code):
+        text = "".join(json.loads(f'"{part}"') for part in re.findall(r'"((?:[^"\\]|\\.)*)"', call.group(1)))
+        # A counted string has two forms in English; the singular is the plural without its s.
+        found[text] = {"one": text.removesuffix("s"), "other": text} if call.group(2) else text
+(root / "i18n/en.json").write_text(json.dumps(dict(sorted(found.items())), indent=2, ensure_ascii=False) + "\n")

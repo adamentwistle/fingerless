@@ -55,11 +55,6 @@ Backend::Backend(Hands *hands, Brain *brain, const QString &settings, QObject *p
     serve();
 }
 
-void Backend::setWindow(std::function<void(bool)> stepAside, std::function<bool()> inFront) {
-    m_agent.stepAside = std::move(stepAside);
-    m_inFront = std::move(inFront);
-}
-
 // ---- What is going on ----
 
 QVariantList Backend::log() const {
