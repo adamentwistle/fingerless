@@ -103,6 +103,8 @@ private:
     static QJsonArray tools(bool phone);
     static QString system();
     static QString describe(const QJsonArray &windows, const QString &active);
+    void forgetElements();
+    const Element *element(int number) const;
 
     Hands *m_hands;
     Brain *m_brain;
@@ -117,6 +119,7 @@ private:
     int m_lastQuestion = 0;
 
     QVector<Element> m_elements;
+    qsizetype m_numbered = 0; // how many were listed before these
     std::optional<Picture> m_picture;
     QHash<QString, QString> m_typed; // what was typed into a window and not yet sent
     QSet<QString> m_searching;       // windows whose search or address field has the keyboard

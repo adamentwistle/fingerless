@@ -53,7 +53,7 @@ bool Agent::start(const QString &command, bool fromPhone) {
     ++m_run;
     m_busy = true;
     m_steps = 0;
-    m_elements.clear();
+    forgetElements();
     m_picture.reset();
     m_typed.clear();
     m_searching.clear();
@@ -296,6 +296,18 @@ void Agent::withWindow(const QString &address, Done failed, std::function<void(c
     });
 }
 
+// Every listing carries on counting from the one before, so a number from an old
+// list is refused instead of meaning something else in the new one.
+void Agent::forgetElements() {
+    m_numbered += m_elements.size();
+    m_elements.clear();
+}
+
+const Agent::Element *Agent::element(int number) const {
+    const qsizetype place = qsizetype(number) - m_numbered - 1;
+    return place >= 0 && place < m_elements.size() ? &m_elements[place] : nullptr;
+}
+
 void Agent::read(const QString &window, const QString &name, int offset, bool words, Done done) {
     QJsonObject input{{"window", window}};
     if (!name.isEmpty())
@@ -305,7 +317,7 @@ void Agent::read(const QString &window, const QString &name, int offset, bool wo
     if (words)
         input["actionable"] = false;
     m_hands->call("ui", input, live([this, window, done](const Outcome &outcome) {
-        m_elements.clear();
+        forgetElements();
         if (outcome.failed)
             return done(outcome);
         const auto json = QJsonDocument::fromJson(outcome.text.toUtf8());
@@ -320,7 +332,7 @@ void Agent::read(const QString &window, const QString &name, int offset, bool wo
                 continue;
             }
             m_elements << Element{window, found["name"].toString(), found["role"].toString(), found["x"].toDouble(), found["y"].toDouble()};
-            QString line = QString("%1. %2 “%3”").arg(m_elements.size()).arg(m_elements.last().role, shorten(m_elements.last().name.simplified(), 160));
+            QString line = QString("%1. %2 “%3”").arg(m_numbered + m_elements.size()).arg(m_elements.last().role, shorten(m_elements.last().name.simplified(), 160));
             if (found.contains("value"))
                 line += " = " + shorten(found["value"].toVariant().toString(), 300);
             if (found.contains("checked"))
@@ -335,7 +347,7 @@ void Agent::read(const QString &window, const QString &name, int offset, bool wo
 
 // What the window looks like after something was done in it.
 void Agent::report(const QString &note, const QString &window, Done done) {
-    m_elements.clear(); // Whatever was listed before may have moved.
+    forgetElements(); // Whatever was listed before may have moved.
     QTimer::singleShot(settle, this, live([this, note, window, done] {
         windows([this, note, window, done](const QJsonArray &open, const QString &active) {
             bool there = false;
@@ -453,10 +465,10 @@ void Agent::see(const QJsonObject &input, Done done) {
 }
 
 void Agent::press(const QJsonObject &input, Done done) {
-    const int number = input["element"].toInt();
-    if (number < 1 || number > m_elements.size())
+    const Element *listed = element(input["element"].toInt());
+    if (!listed)
         return done(bad("There is no element with that number in the latest list. Use read_window."));
-    const Element wanted = m_elements[number - 1];
+    const Element wanted = *listed;
     if (wanted.name.isEmpty())
         return done(bad("That control has no name, so it can't be pressed by number. Use see and click_at."));
     withWindow(wanted.window, done, [=, this](const QJsonObject &window) {
@@ -505,10 +517,10 @@ void Agent::press(const QJsonObject &input, Done done) {
 }
 
 void Agent::write(const QJsonObject &input, Done done) {
-    const int number = input["element"].toInt();
-    if (number < 1 || number > m_elements.size() || m_elements[number - 1].name.isEmpty())
+    const Element *listed = element(input["element"].toInt());
+    if (!listed || listed->name.isEmpty())
         return done(bad("There is no named field with that number in the latest list. Use read_window, or press the field and use type."));
-    const Element wanted = m_elements[number - 1];
+    const Element wanted = *listed;
     withWindow(wanted.window, done, [=, this](const QJsonObject &) {
         show(tr("Typing"));
         // Same name twice comes back as a list to pick from, never as a guess.

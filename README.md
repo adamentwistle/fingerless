@@ -1,91 +1,223 @@
-<p align="center"><img src="share/fingerless.svg" width="96" alt=""></p>
-<h1 align="center">Fingerless</h1>
-<p align="center">Tell your computer what to do. It uses your apps for you.</p>
+<p align="center">
+  <img src="assets/readme/banner.svg" width="100%" alt="Fingerless. Your computer, hands free. Ask once. It uses your apps, and asks before it sends.">
+</p>
 
-![Fingerless passing on a question from the phone before a text is sent](assets/fingerless.png)
+<p align="center">
+  <a href="#get-started"><b>Get started</b></a>
+  &nbsp;·&nbsp; <a href="#pair-it-with-your-phone">Pair it with your phone</a>
+  &nbsp;·&nbsp; <a href="#privacy-and-safety">Privacy and safety</a>
+  &nbsp;·&nbsp; <a href="#contributing-and-licence">Contributing</a>
+  &nbsp;·&nbsp; <a href="#disclaimer">Disclaimer</a>
+</p>
 
-Type or say a command and Fingerless carries it out in whatever apps you have, asking before anything that matters. It is the
-desktop half of [Thumbless](https://github.com/adamentwistle/thumbless), which does the same on Android. Pair the two and
-either one can use the other:
+<p align="center">
+  <img src="https://img.shields.io/badge/Linux-Hyprland-1250D6?style=flat-square" alt="Linux with Hyprland">
+  <img src="https://img.shields.io/badge/C%2B%2B20-Qt_6-040714?style=flat-square&logo=qt&logoColor=white" alt="C++20 and Qt 6">
+  <img src="https://img.shields.io/badge/pairs_with-Thumbless-040714?style=flat-square" alt="Pairs with Thumbless">
+  <img src="https://img.shields.io/badge/status-experimental-FF9EC4?style=flat-square" alt="Experimental">
+</p>
 
-- On the computer: *"Text Sam the link I have open."*
-- On the phone: *"On my computer, open the slides and put them full screen."*
+## Say what you want done, not where to click
 
-It runs on [Omarchy](https://omarchy.org), or any Linux desktop with Hyprland. It is early: try it on things that don't matter first.
+Working out a tip and sending it to a friend takes two apps, a copy, a paste and a dozen clicks. You already knew what you
+wanted before the first one.
 
-## Install
+Fingerless does the clicking. Type or say a command, and it opens the apps, finds the right place, types the words and asks
+before it sends them. It's the desktop half of [Thumbless](https://github.com/adamentwistle/thumbless), which does the same on
+Android. **Pair the two and either one can use the other.**
 
-You need [hypruse](https://github.com/IlyasKhallouki/hypruse), which does the pressing and typing, and an API key for
-Anthropic or OpenRouter, or your own Claude-compatible server.
+<p align="center">
+  <img src="assets/readme/demo.gif" width="100%" alt="The command: work out 18% of 240 on the calculator, then message it to Sam. Fingerless does the sum, asks which Sam, types the message, asks for approval, then sends it.">
+</p>
+<p align="center"><sub>A real command, sped up. The chat is a made-up one for testing. It took 29 seconds, not counting the typing.</sub></p>
 
-```sh
-yay -S hypruse        # or: uv tool install hypruse
-bin/build
-cmake --install build --prefix ~/.local
-```
+## What you can say
 
-Then open Fingerless from the launcher and add your key in Settings. To open it with a key, add these to
-`~/.config/hypr/bindings.lua`, with any keys you like:
+| | |
+|---|---|
+| **Use an app** | "Open the calculator and work out 18% of 240" |
+| **Answer people** | "In the chat I have open, tell Priya I'm running ten minutes late" |
+| **Look things up** | "Find a pancake recipe and show it to me" |
+| **Use your phone** | "Text Sam the link I have open" |
+| **Catch up** | "What did I miss on my phone?" |
+| **From your phone** | "On my computer, open the slides and put them full screen" |
 
-```lua
-o.bind("SUPER + CTRL + J", "Fingerless", "fingerless")
-o.bind("SUPER + CTRL + SHIFT + J", "Speak to Fingerless", "fingerless listen")
-```
+It works the windows the way you do, by reading them and pressing things. So it isn't limited to apps with a special
+integration.
 
-`fingerless run "open the calculator"` runs a command from a script or a terminal.
+## Made to be trusted with your computer
 
-Speaking uses [Superwhisper](https://superwhisper.com), the dictation that comes with Omarchy. Unless you picked an offline
-model there, your recording goes to its service. Each command also stays in its history.
+<table>
+  <tr>
+    <td width="33%" align="center"><img src="assets/readme/which.png" width="270" alt="Asked to message Sam, it replies that there is a Sam Jones and a Sam Lee, and asks which one should get it"></td>
+    <td width="33%" align="center"><img src="assets/readme/ask.png" width="270" alt="A question: Press Send? It shows the app, who the message is for and its exact words, with No and Allow"></td>
+    <td width="33%" align="center"><img src="assets/readme/phone.png" width="270" alt="A question passed on from the phone: OK to press Send SMS? With the text of the message, No and Allow"></td>
+  </tr>
+  <tr>
+    <td valign="top"><b>It asks when it isn't sure</b><br>Two people called Sam? It asks which one before it types a word.</td>
+    <td valign="top"><b>You see what it will send</b><br>The button, the app and the exact words. If the words change after you say yes, it doesn't press.</td>
+    <td valign="top"><b>It can ask for your phone too</b><br>Approve what the phone is about to do without picking it up, if you turn that on.</td>
+  </tr>
+</table>
 
-## Pair your phone
+- **Type or talk.** You don't need a microphone. With one, press Ctrl+M and speak.
+- **Out of your way.** Where an app allows it, buttons are pressed without moving your mouse.
+- **At home on Omarchy.** It follows your theme, corners and light or dark, as they change.
+- **From a script.** `fingerless run "open the calculator"` works from a terminal or a keybinding.
 
-1. Install Thumbless 0.12 or later, and [Tailscale](https://tailscale.com) on both devices.
-2. In Thumbless, turn on **Settings > Use from my computer**.
-3. In Fingerless, open Settings and press **Pair** beside your phone.
-4. Check the phone shows the same code, and tap **Allow**.
+## Get started
 
-A question about something you asked for on the phone comes up on the phone, and on the computer too. A question the phone asks
-about something you started on the computer comes up on both only if you turn on **Answer its questions from the computer** in
-Thumbless. Otherwise, answer it on the phone.
+You need **Linux with Hyprland**, such as [Omarchy](https://omarchy.org), and an API key from one of these. You pay the provider
+for what you use.
 
-## What it asks about
+| Provider | What you get |
+|---|---|
+| [OpenRouter](https://openrouter.ai/settings/keys) | One key for Claude, GPT, Gemini, Grok and many more |
+| [Anthropic](https://platform.claude.com/settings/keys) | Claude, straight from the maker |
+| Your own server | Anything that speaks Anthropic's format, such as a proxy on this computer or over Tailscale |
 
-These rules are in the program, not left to the AI, so a web page that talks the AI into something still can't get past them:
+1. Install [hypruse](https://github.com/IlyasKhallouki/hypruse), which does the pressing and typing (tested with 0.16.1):
 
-- Pressing a control whose name says it sends, posts, pays, runs or deletes something.
-- Pressing Enter, except in a search box or a browser's address bar. In a terminal, always.
-- Typing a new line, any unusual key combination, and closing a window.
-- Clicking something unnamed in a window with text it typed and hasn't sent.
+   ```sh
+   yay -S hypruse        # or: uv tool install hypruse
+   ```
 
-It can't operate its own window, type into password fields, or do anything while the screen is locked.
+2. Build and install Fingerless. On Omarchy, `omarchy-pkg-add base-devel cmake qt6-base qt6-declarative qt6-svg qt6-wayland` gets you what it needs.
 
-> [!WARNING]
-> It can still get things wrong. Buttons are recognised by their English names, and an icon with no name can only be judged by
-> what the AI says it is. Read what it asks before you allow it.
+   ```sh
+   git clone https://github.com/adamentwistle/fingerless
+   cd fingerless
+   bin/build
+   cmake --install build --prefix ~/.local
+   ```
 
-## What leaves your computer
+3. Open Fingerless from your launcher and add your key in **Settings**.
+4. Try something harmless first, like "open the calculator and work out 18% of 240".
 
-While a command runs, the AI provider you chose gets the names of your open windows, and the text and pictures of those it works
-in. Your keys are in `~/.config/fingerless/settings.json`, which only your user can read. The phone connection goes over
-Tailscale and nowhere else, and only the paired phone's key is accepted.
+> [!TIP]
+> To open it with a key on Omarchy, add this to `~/.config/hypr/bindings.lua`, with any keys you like:
+> ```lua
+> o.bind("SUPER + CTRL + J", "Fingerless", "fingerless")
+> o.bind("SUPER + CTRL + SHIFT + J", "Speak to Fingerless", "fingerless listen")
+> ```
+
+## Pair it with your phone
+
+You need [Thumbless](https://github.com/adamentwistle/thumbless/releases/latest) 0.12 or later on the phone, and
+[Tailscale](https://tailscale.com) on both.
+
+1. In Thumbless, turn on **Settings > Use from my computer**.
+2. In Fingerless, open **Settings** and press **Pair** beside your phone.
+3. Check that the phone shows the same six-character code, and tap **Allow** within 25 seconds.
+
+| You asked on | Where it asks before sending |
+|---|---|
+| **The phone**, for something on the computer | Both. Answer on whichever is nearer |
+| **The computer**, for something on the phone | The phone. Turn on **Answer its questions from the computer** in Thumbless to answer on either |
+
+A command from the phone can use the computer, but can't use it to reach back into the phone.
 
 ## Keys
 
 | Key | Does |
 |---|---|
-| Enter | Run the command |
-| Ctrl+M | Speak, then again when done |
-| Ctrl+Enter | Allow what it asks |
-| Esc | Say no, stop, or close |
-| Ctrl+N | Start afresh |
-| Ctrl+, | Settings |
-| Ctrl+W | Close the window. Once paired, it keeps running for the phone |
-| Ctrl+Q | Quit |
-| F1 | Show these |
+| **Enter** | Run the command |
+| **Ctrl+M** | Speak, then again when done |
+| **Ctrl+Enter** | Allow what it asks |
+| **Esc** | Say no, stop, or close |
+| **Ctrl+N** | Start afresh |
+| **Ctrl+,** | Settings |
+| **Ctrl+W** | Close the window. Once paired, it keeps running for the phone |
+| **Ctrl+Q** | Quit |
+| **F1** | Show these |
 
-## Working on it
+## How it works
+
+```mermaid
+flowchart LR
+    A["You ask"] --> B["Read the window as text"]
+    B --> C["Model picks the next step"]
+    C --> D{"Would it send, pay,<br>run or delete?"}
+    D -- No --> E["Press, type or scroll"]
+    D -- Yes --> F["Ask you"]
+    F -- "Allow" --> E
+    F -- "No" --> H["Don't do it"]
+    E --> B
+    C -- "Finished" --> G["Tell you"]
+```
+
+It reads windows through Linux's accessibility support, the same way a screen reader does. Some apps don't offer that, and then
+it works from a picture of the window instead, which is slower and less certain.
+
+## Privacy and safety
+
+| | |
+|---|---|
+| **What leaves your computer** | While a command runs, the names of your open windows, and the text and pictures of those it works in, go to the AI provider you chose, and through OpenRouter also to the maker of the model. |
+| **Your voice** | Goes through [Superwhisper](https://superwhisper.com), which comes with Omarchy. Unless you picked an offline model there, the recording goes to its service. Each spoken command stays in its history. |
+| **Your phone** | The connection goes over Tailscale and nowhere else, and only the paired phone's key is accepted. |
+| **Passwords** | It refuses to type into password fields. |
+| **When locked** | It does nothing while the screen is locked. |
+| **Your key** | Kept in `~/.config/fingerless/settings.json`, which only your user can read. It isn't encrypted. |
+
+These always need your yes. The rules are in the program, not left to the AI, so a web page that talks the AI into something
+still can't get past them:
+
+- Pressing anything whose name says it sends, posts, pays, runs or deletes.
+- Pressing Enter, except in a search box or a browser's address bar. In a terminal, always.
+- Typing a new line, any unusual key combination, and closing a window.
+- Clicking something unnamed in a window with text it typed and hasn't sent.
+
+It recognises risky buttons by their English names. An icon with no name can only be judged by what the AI says it is, so **it
+can miss one**. Read what it asks before you allow it.
+
+## Disclaimer
+
+> [!WARNING]
+> **Fingerless controls your real computer and your real accounts, and it can get things wrong.** It might message the wrong
+> person, press the wrong button, or post, buy, run, change or delete something you didn't intend.
+>
+> It is experimental software, provided "as is", without warranty of any kind. **You use it at your own risk, and you are
+> responsible for everything it does on your devices and in your accounts.** The authors and contributors are not
+> responsible or liable for any action taken by the app or the AI models it uses, or for any resulting loss, damage, cost,
+> message, purchase, data loss or account restriction.
+>
+> Watch it work, and don't use it for banking, medical, legal, emergency or other high-stakes tasks. Some apps don't allow
+> automation, so check their terms first.
+
+Fingerless is an independent project. It is not affiliated with or endorsed by Anthropic, OpenAI, Google, Omarchy, Hyprland,
+Superwhisper or any other company or project named here. Their names and logos belong to them.
+
+<details>
+<summary><b>Finding your way around the code</b></summary>
+<br>
+
+| File | What it does |
+|---|---|
+| `agent.cpp` | The loop: ask the model, do the step, show it the window again |
+| `brain.cpp` | Talks to the model |
+| `hands.cpp` | Reads windows, presses and types, through hypruse |
+| `safety.cpp` | Decides what needs your yes |
+| `phone.cpp`, `server.cpp` | Using the paired phone, and being used by it |
+| `tailnet.cpp` | Finds your phone on Tailscale |
+| `voice.cpp` | Listening, through Superwhisper |
+| `Main.qml`, `SettingsPage.qml`, `Hand.qml` | Everything you see |
 
 `bin/test` builds and runs the tests. `bin/strings` updates the list of texts after you change one.
 `QT_LOGGING_RULES="fingerless.steps.debug=true" fingerless` logs every step, including private text on screen.
 
-Free to use and to contribute to, but the code may not be reused elsewhere. See [LICENSE](LICENSE).
+</details>
+
+## Contributing and licence
+
+Bug reports, ideas and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) explains how.
+
+The app is free to use, including at work. The code is here to read and improve, but **not to reuse in other projects or
+redistribute**. The [licence](LICENSE) has the full terms.
+
+## Thanks
+
+[hypruse](https://github.com/IlyasKhallouki/hypruse) is the hands. The app's structure and theme support follow
+[Omarchy](https://omarchy.org)'s own apps, by way of [Omacut](https://github.com/omacom/omacut) (MIT).
+
+<p align="center"><br><img src="share/fingerless.svg" width="56" alt=""><br><sub>One thumb. No fingers needed.</sub></p>

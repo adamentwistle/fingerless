@@ -342,6 +342,22 @@ private slots:
         QCOMPARE(desk.hands.done.last().second["name"].toString(), QString("Send"));
     }
 
+    void aNumberFromAnOldListIsRefused() {
+        Desk desk;
+        desk.hands.controls = {control("push button", "Priya Shah"), control("push button", "Archive")};
+        desk.brain.steps = {{"read_window", {{"window", "0xslack"}}}, {"read_window", {{"window", "0xslack"}}}, {"press", {{"element", 1}}}};
+        desk.agent.start("open the archive");
+        QTRY_COMPARE(desk.answer(), QString("All done."));
+        QVERIFY(!desk.hands.tools().contains("click_ui"));
+        QVERIFY(desk.brain.told().contains("no element with that number"));
+
+        // The same control, by its number in the newest list.
+        desk.brain.steps = {{"read_window", {{"window", "0xslack"}}}, {"press", {{"element", 6}}}};
+        desk.agent.start("open the archive");
+        QTRY_VERIFY(desk.hands.tools().contains("click_ui"));
+        QCOMPARE(desk.hands.done.last().second["name"].toString(), QString("Archive"));
+    }
+
     void noMeansNo() {
         Desk desk;
         desk.hands.controls = {control("push button", "Delete")};
