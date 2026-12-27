@@ -24,7 +24,7 @@ Flickable {
         backend.findPhones()
     }
 
-    // The phone only waits 25 seconds, so the code must be in sight at once.
+    // The phone only waits a minute, so the code must be in sight at once.
     Connections {
         target: backend
         function onPhoneChanged() {

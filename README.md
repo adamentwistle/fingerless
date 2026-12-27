@@ -108,7 +108,7 @@ You need [Thumbless](https://github.com/adamentwistle/thumbless/releases/latest)
 
 1. In Thumbless, turn on **Settings > Use from my computer**.
 2. In Fingerless, open **Settings** and press **Pair** beside your phone.
-3. Check that the phone shows the same six-character code, and tap **Allow** within 25 seconds.
+3. Check that the phone shows the same six-character code, and tap **Allow** within a minute.
 
 | You asked on | Where it asks before sending |
 |---|---|
