@@ -71,6 +71,7 @@ bool Agent::start(const QString &command, bool fromPhone) {
     m_picture.reset();
     m_moved.reset();
     m_listed.clear();
+    m_told.clear();
     m_more = false;
     m_typed.clear();
     m_searching.clear();
@@ -390,45 +391,66 @@ void Agent::read(const QString &window, const QString &name, int offset, bool wo
         input["offset"] = offset;
     if (words)
         input["actionable"] = false;
-    m_hands->call("ui", input, live([this, window, name, offset, words, done](const Outcome &outcome) {
-        forgetElements();
+    m_hands->call("ui", input, live([=, this](const Outcome &outcome) {
         const bool whole = name.isEmpty() && offset == 0;
-        const auto json = QJsonDocument::fromJson(outcome.text.toUtf8());
-        if (json.isArray() && json.array().isEmpty() && !name.isEmpty())
-            return done(good("Nothing listed there has “" + name + "” in its name. " + (words ? "Try without a name." : "Try with words, or without a name.")));
-        // A picture is what the model would ask for next.
-        if (whole && (outcome.failed || !json.isArray() || json.array().isEmpty()))
-            return picture(window, [outcome, done](const Outcome &seen) {
-                if (seen.failed)
-                    return done(outcome.failed ? outcome : good("This window doesn't list any controls. Use see for a picture of it."));
-                Outcome both = seen;
-                both.text = "This window doesn't list any controls, so here is a picture of it. " + seen.text;
-                done(both);
-            });
-        if (outcome.failed)
-            return done(outcome);
-        if (!json.isArray() || json.array().isEmpty())
-            return done(good("There are no more controls."));
-        QStringList lines, notes;
-        for (const auto &value : json.array()) {
-            const QJsonObject found = value.toObject();
-            if (!found.contains("role")) {
-                if (found.contains("offset"))
-                    notes << "There are more controls: read_window again with offset " + found["offset"].toVariant().toString() + ".";
-                continue;
-            }
-            m_elements << Element{window, found["name"].toString(), found["role"].toString(), found["x"].toDouble(), found["y"].toDouble()};
-            QString line = QString("%1. %2 “%3”").arg(m_numbered + m_elements.size()).arg(m_elements.last().role, shorten(m_elements.last().name.simplified(), 160));
-            if (found.contains("value"))
-                line += " = " + shorten(found["value"].toVariant().toString(), 300);
-            if (found.contains("checked"))
-                line += found["checked"].toBool() ? " (on)" : " (off)";
-            if (found.contains("clickable") && !found["clickable"].toBool())
-                line += " (off screen)";
-            lines << line;
-        }
-        done(good("<screen>\n" + lines.join('\n') + "\n</screen>" + (notes.isEmpty() ? "" : "\n" + notes.join('\n'))));
+        if (whole && words)
+            m_listed[window] = outcome.failed ? QString() : outcome.text;
+        list(window, name, whole, words, outcome, done);
     }));
+}
+
+// Puts what a window listed into words, and numbers it.
+void Agent::list(const QString &window, const QString &name, bool whole, bool words, const Outcome &outcome, Done done) {
+    forgetElements();
+    const auto json = QJsonDocument::fromJson(outcome.text.toUtf8());
+    if (json.isArray() && json.array().isEmpty() && !name.isEmpty())
+        return done(good("Nothing listed there has “" + name + "” in its name. " + (words ? "Try without a name." : "Try with words, or without a name.")));
+    // A picture is what the model would ask for next.
+    if (whole && (outcome.failed || !json.isArray() || json.array().isEmpty()))
+        return picture(window, [outcome, done](const Outcome &seen) {
+            if (seen.failed)
+                return done(outcome.failed ? outcome : good("This window doesn't list any controls. Use see for a picture of it."));
+            Outcome both = seen;
+            both.text = "This window doesn't list any controls, so here is a picture of it. " + seen.text;
+            done(both);
+        });
+    if (outcome.failed)
+        return done(outcome);
+    if (!json.isArray() || json.array().isEmpty())
+        return done(good("There are no more controls."));
+    QStringList lines, notes;
+    for (const auto &value : json.array()) {
+        const QJsonObject found = value.toObject();
+        if (!found.contains("role")) {
+            if (found.contains("offset"))
+                notes << "There are more controls: read_window again with offset " + found["offset"].toVariant().toString() + ".";
+            continue;
+        }
+        m_elements << Element{window, found["name"].toString(), found["role"].toString(), found["x"].toDouble(), found["y"].toDouble()};
+        QString line = QString("%1. %2 “%3”").arg(m_numbered + m_elements.size()).arg(m_elements.last().role, shorten(m_elements.last().name.simplified(), 160));
+        if (found.contains("value"))
+            line += " = " + shorten(found["value"].toVariant().toString(), 300);
+        if (found.contains("checked"))
+            line += found["checked"].toBool() ? " (on)" : " (off)";
+        if (found.contains("clickable") && !found["clickable"].toBool())
+            line += " (off screen)";
+        lines << line;
+    }
+    Outcome all = good("<screen>\n" + lines.join('\n') + "\n</screen>" + (notes.isEmpty() ? "" : "\n" + notes.join('\n')));
+    const bool same = whole && words && m_told.value(window) == outcome.text;
+    if (whole && words)
+        m_told[window] = outcome.text;
+    if (!same)
+        return done(all);
+    // Some apps leave out just what matters, such as a calculator its result.
+    picture(window, [all, done](const Outcome &seen) mutable {
+        if (!seen.failed) {
+            all.image = seen.image;
+            all.imageType = seen.imageType;
+            all.text += "\nThat list is the same as before, so here is a picture as well. " + seen.text;
+        }
+        done(all);
+    });
 }
 
 // What the window looks like after something was done in it.
@@ -440,15 +462,15 @@ void Agent::report(const QString &note, const QString &window, Done done, bool k
         QTimer::singleShot(settle / 2, this, live([note, done] { done(good(note)); }));
         return;
     }
-    settled(window, m_listed.value(window), {}, 0, live([this, note, window, done] {
-        windows([this, note, window, done](const QJsonArray &open, const QString &active) {
+    settled(window, m_listed.value(window), {}, 0, live([=, this](const Outcome &listed) {
+        windows([=, this](const QJsonArray &open, const QString &active) {
             bool there = false;
             for (const auto &value : open)
                 there = there || value.toObject()["address"].toString() == window;
             const QString now = note + "\nOpen windows:\n<screen>\n" + describe(open, active) + "\n</screen>";
             if (!there)
                 return done(good(now));
-            read(window, {}, 0, true, [now, done](const Outcome &outcome) {
+            list(window, {}, true, true, listed, [=](const Outcome &outcome) {
                 Outcome all = outcome;
                 all.text = now + "\nIn that window now:\n" + outcome.text;
                 all.failed = false; // It was done, even if the result can't be read.
@@ -460,19 +482,20 @@ void Agent::report(const QString &note, const QString &window, Done done, bool k
 
 // Waits until what the window lists has changed and then stopped changing. One that
 // stays as it was, or that lists nothing, gets the full time to react.
-void Agent::settled(const QString &window, const QString &before, const QString &last, int waited, std::function<void()> then) {
-    constexpr int kLook = 120;
-    if (window.isEmpty() || settle <= kLook) {
-        QTimer::singleShot(settle, this, live(then));
+void Agent::settled(const QString &window, const QString &before, const QString &last, int waited, Done then) {
+    if (window.isEmpty()) {
+        QTimer::singleShot(settle, this, live([then] { then(good({})); }));
         return;
     }
-    QTimer::singleShot(kLook, this, live([=, this] {
-        m_hands->call("ui", {{"window", window}}, live([=, this](const Outcome &outcome) {
-            const int so_far = waited + kLook;
+    QElapsedTimer looking;
+    looking.start();
+    QTimer::singleShot(qMin(settle, 100), this, live([=, this] {
+        m_hands->call("ui", {{"window", window}, {"actionable", false}}, live([=, this](const Outcome &outcome) {
+            const int so_far = waited + int(looking.elapsed());
             const bool still = outcome.text == last, moved = !before.isEmpty() && !outcome.failed && outcome.text != before;
             if (so_far >= settle * 2 || (still && (moved || so_far >= settle))) {
                 m_listed[window] = outcome.failed ? QString() : outcome.text;
-                return then();
+                return then(outcome);
             }
             settled(window, before, outcome.text, so_far, then);
         }));
@@ -632,7 +655,8 @@ void Agent::press(const QJsonObject &input, Done done) {
         };
         const bool field = wanted.role.contains("entry") || wanted.role.contains("text");
         const bool needed = input["commits"].toBool() || (!field && Safety::riskyLabel(wanted.name));
-        locate([=, this](int) {
+        const auto first = [=](std::function<void(int)> then) { needed ? locate(then) : then(0); }; // Without a question in between, looking once is enough.
+        first([=, this](int) {
             approve(window, tr("Press “%1”?").arg(shorten(wanted.name, 60)), input["purpose"].toString(), needed, done, [=, this] {
                 show(tr("Pressing %1").arg(shorten(wanted.name, 40)));
                 locate([=, this](int index) {

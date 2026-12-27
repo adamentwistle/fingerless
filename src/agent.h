@@ -91,7 +91,8 @@ private:
     void withWindow(const QString &address, Done failed, std::function<void(const QJsonObject &)> then);
     void read(const QString &window, const QString &name, int offset, bool words, Done done);
     void report(const QString &note, const QString &window, Done done, bool keepNumbers = false);
-    void settled(const QString &window, const QString &before, const QString &last, int waited, std::function<void()> then);
+    void settled(const QString &window, const QString &before, const QString &last, int waited, Done then);
+    void list(const QString &window, const QString &name, bool whole, bool words, const Outcome &outcome, Done done);
     void picture(const QString &window, Done done);
     void stepAside(const QString &window, std::function<void()> then);
     void typedText(const QString &window, std::function<void(const QString &)> then);
@@ -129,6 +130,7 @@ private:
     QVector<Element> m_elements;
     qsizetype m_numbered = 0; // how many were listed before these
     QHash<QString, QString> m_listed; // what each window last listed, to tell when it has changed
+    QHash<QString, QString> m_told;   // the last list of each that the model was shown
     std::optional<Picture> m_picture;
     std::optional<QPointF> m_moved; // where a click was held back because the picture had changed
     QHash<QString, QString> m_typed; // what was typed into a window and not yet sent

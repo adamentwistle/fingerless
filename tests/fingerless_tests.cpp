@@ -403,6 +403,26 @@ private slots:
         QCOMPARE(result.first().toObject()["type"].toString(), QString("image"));
     }
 
+    // A calculator lists its keys but not its result.
+    void anUnchangedListComesWithAPicture() {
+        const auto pictured = [](const Desk &desk) {
+            for (const auto &part : desk.brain.seen.last().toObject()["content"].toArray().last().toObject()["content"].toArray())
+                if (part.toObject()["type"] == "image")
+                    return true;
+            return false;
+        };
+        Desk desk;
+        desk.hands.controls = {control("push button", "Equals")};
+        desk.brain.steps = {{"read_window", {{"window", "0xslack"}, {"words", true}}}};
+        desk.agent.start("go");
+        QTRY_COMPARE(desk.answer(), QString("All done."));
+        QVERIFY(!pictured(desk));
+        desk.brain.steps = {{"read_window", {{"window", "0xslack"}, {"words", true}}}, {"type", {{"window", "0xslack"}, {"text", "2+2"}}}};
+        desk.agent.start("go");
+        QTRY_COMPARE(desk.answer(), QString("All done."));
+        QVERIFY(pictured(desk));
+    }
+
     void fillsInAndSendsInOneTurn() {
         Desk desk;
         desk.hands.controls = {control("text entry", "Message Sam", 10, 500, "Running late"), control("push button", "Send", 700, 500)};
