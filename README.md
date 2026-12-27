@@ -17,6 +17,11 @@
   <img src="https://img.shields.io/badge/status-experimental-FF9EC4?style=flat-square" alt="Experimental">
 </p>
 
+<p align="center">
+  <img src="assets/readme/pair.webp" width="100%" alt="The Thumbless and Fingerless video. Ask your phone, and your computer starts the slideshow. Ask your computer, and your phone texts Sam the page you have open. It asks before it sends.">
+</p>
+<p align="center"><sub>Real recordings, sped up, with made-up chats. <a href="https://github.com/adamentwistle/fingerless/raw/main/assets/readme/pair.mp4">Get the video with sound</a></sub></p>
+
 ## Say what you want done, not where to click
 
 Working out a tip and sending it to a friend takes two apps, a copy, a paste and a dozen clicks. You already knew what you
