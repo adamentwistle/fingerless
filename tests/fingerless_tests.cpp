@@ -319,6 +319,46 @@ class FingerlessTests : public QObject {
 private slots:
     void initTestCase() { QQuickStyle::setStyle("Material"); }
 
+    // ---- What the model says ----
+
+    void putsAStreamedReplyTogether() {
+        const QByteArray all =
+            "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":5}}}\n\n"
+            "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\",\"signature\":\"\"}}\n\n"
+            "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"Hm\"}}\n\n"
+            "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"signature_delta\",\"signature\":\"abc\"}}\n\n"
+            "data: {\"type\":\"content_block_stop\",\"index\":0}\n\n"
+            "data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n"
+            "data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"Caf\xc3\xa9 \"}}\n\n"
+            "data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"open\"}}\n\n"
+            "data: {\"type\":\"content_block_stop\",\"index\":1}\n\n"
+            "data: {\"type\":\"content_block_start\",\"index\":2,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"press\",\"input\":{}}}\n\n"
+            "data: {\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"elem\"}}\n\n"
+            "data: {\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"ent\\\":4}\"}}\n\n"
+            "data: {\"type\":\"content_block_stop\",\"index\":2}\n\n"
+            "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"},\"usage\":{\"output_tokens\":9}}\n\n"
+            "data: {\"type\":\"message_stop\"}\n\n";
+        // However it is cut up, even in the middle of a letter.
+        for (const int size : {1, 7, 100000}) {
+            Pieces pieces;
+            for (qsizetype i = 0; i < all.size(); i += size)
+                pieces.add(all.mid(i, size));
+            QVERIFY(pieces.complete());
+            QCOMPARE(pieces.said(), QString("Café open"));
+            const Reply reply = pieces.reply();
+            QCOMPARE(reply.stop, QString("tool_use"));
+            QCOMPARE(reply.content.size(), 3);
+            QCOMPARE(reply.content[0].toObject()["thinking"].toString(), QString("Hm"));
+            QCOMPARE(reply.content[0].toObject()["signature"].toString(), QString("abc"));
+            QCOMPARE(reply.content[2].toObject()["input"].toObject()["element"].toInt(), 4);
+            QCOMPARE(reply.usage["output_tokens"].toInt(), 9);
+        }
+        // Cut short, it is not an answer.
+        Pieces half;
+        half.add(all.left(all.size() / 2));
+        QVERIFY(!half.complete());
+    }
+
     // ---- What needs a yes ----
 
     void labelsThatCommit() {

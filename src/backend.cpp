@@ -31,6 +31,7 @@ Backend::Backend(Hands *hands, Brain *brain, const QString &settings, QObject *p
                 emit wanted();
         }
     });
+    connect(&m_agent, &Agent::sayingChanged, this, &Backend::sayingChanged);
     connect(&m_agent, &Agent::finished, this, [this](const QString &answer, bool fromPhone) {
         m_phone.cancel();
         if (!fromPhone && !(m_inFront && m_inFront()))

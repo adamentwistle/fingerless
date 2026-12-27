@@ -14,6 +14,7 @@
 // Everything the window shows and can ask for.
 class Backend : public QObject {
     Q_OBJECT
+    Q_PROPERTY(QString saying READ saying NOTIFY sayingChanged)
     Q_PROPERTY(QVariantList log READ log NOTIFY logChanged)
     Q_PROPERTY(QVariantMap question READ question NOTIFY logChanged)
     Q_PROPERTY(bool busy READ busy NOTIFY logChanged)
@@ -41,6 +42,7 @@ public:
     explicit Backend(Hands *hands = nullptr, Brain *brain = nullptr, const QString &settings = {}, QObject *parent = nullptr);
 
     QVariantList log() const;
+    QString saying() const { return m_agent.saying(); }
     QVariantMap question() const;
     bool busy() const { return m_agent.busy(); }
     bool listening() const { return m_voice.state() == Voice::Listening; }
@@ -90,6 +92,7 @@ public:
 
 signals:
     void logChanged();
+    void sayingChanged();
     void voiceChanged();
     void noticeChanged();
     void settingsChanged();

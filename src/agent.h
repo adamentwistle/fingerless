@@ -37,6 +37,8 @@ public:
     Agent(Hands *hands, Brain *brain, QObject *parent = nullptr);
 
     bool busy() const { return m_busy; }
+    // The answer so far, while it is still being written.
+    const QString &saying() const { return m_saying; }
     const QVector<Exchange> &log() const { return m_log; }
     const std::optional<Question> &question() const { return m_question; }
 
@@ -58,6 +60,7 @@ public:
 
 signals:
     void changed();
+    void sayingChanged();
     void finished(const QString &answer, bool fromPhone);
 
 private:
@@ -83,6 +86,7 @@ private:
     void begin(const QString &command, const QJsonArray &open, const QString &active);
     void meant(const QString &command, const QJsonArray &open, const QString &active, std::function<void(const QString &)> then);
     void think();
+    void setSaying(const QString &text);
     void execute(const QJsonArray &calls, int index, QJsonArray results);
     void perform(const QString &tool, const QJsonObject &input, Done done);
     void finish(const QString &answer);
@@ -118,6 +122,7 @@ private:
     Brain *m_brain;
     int m_run = 0;
     int m_steps = 0;
+    QString m_saying;
     bool m_busy = false;
     bool m_more = false; // whether the model asked for something else straight after this
     QVector<Exchange> m_log;

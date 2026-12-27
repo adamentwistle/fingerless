@@ -23,6 +23,31 @@ public:
     virtual void next(const QString &system, const QJsonArray &tools, const QJsonArray &messages,
                       std::function<void(const Reply &)> done) = 0;
     virtual void cancel() = 0;
+
+signals:
+    // What the model has said so far in this turn, while it is still talking.
+    void saying(const QString &text);
+};
+
+// Puts a reply together from the pieces it is streamed in.
+class Pieces {
+public:
+    // True when that added to what is being said.
+    bool add(const QByteArray &bytes);
+    QString said() const;
+    Reply reply() const { return {m_content, m_stop, {}, m_usage}; }
+    bool complete() const { return m_complete; }
+    QString problem() const { return m_problem; }
+
+private:
+    void event(const QJsonObject &event);
+
+    QByteArray m_rest; // a line that hasn't ended yet
+    QJsonArray m_content;
+    QByteArray m_input; // the JSON of the call being written
+    QString m_stop, m_problem;
+    QJsonObject m_usage;
+    bool m_complete = false;
 };
 
 // Anthropic's format, which OpenRouter and the user's own proxy speak too.

@@ -153,6 +153,7 @@ ApplicationWindow {
                         delegate: ColumnLayout {
                             id: entry
                             required property var modelData
+                            readonly property string answer: modelData.answer !== "" ? modelData.answer : backend.saying
                             width: ListView.view.width
                             spacing: 8
                             Label {
@@ -176,7 +177,7 @@ ApplicationWindow {
                             }
                             Label {
                                 Layout.fillWidth: true
-                                visible: entry.modelData.answer === ""
+                                visible: entry.answer === ""
                                 text: entry.modelData.step
                                 textFormat: Text.PlainText
                                 color: win.quiet
@@ -185,8 +186,8 @@ ApplicationWindow {
                             }
                             TextEdit {
                                 Layout.fillWidth: true
-                                visible: entry.modelData.answer !== ""
-                                text: entry.modelData.answer
+                                visible: entry.answer !== ""
+                                text: entry.answer
                                 textFormat: TextEdit.PlainText
                                 readOnly: true
                                 selectByMouse: true

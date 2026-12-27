@@ -3,6 +3,65 @@
 #include <QJsonDocument>
 #include <QNetworkReply>
 #include <QTimer>
+#include <memory>
+
+bool Pieces::add(const QByteArray &bytes) {
+    const QString before = said();
+    m_rest += bytes;
+    qsizetype from = 0;
+    for (qsizetype end; (end = m_rest.indexOf('\n', from)) >= 0; from = end + 1) {
+        const QByteArray line = m_rest.mid(from, end - from).trimmed();
+        if (line.startsWith("data:"))
+            event(QJsonDocument::fromJson(line.mid(5)).object());
+    }
+    m_rest.remove(0, from);
+    return said() != before;
+}
+
+QString Pieces::said() const {
+    QStringList words;
+    for (const auto &value : m_content)
+        if (const QJsonObject block = value.toObject(); block["type"] == "text")
+            words << block["text"].toString();
+    return words.join('\n').trimmed();
+}
+
+void Pieces::event(const QJsonObject &event) {
+    const QString type = event["type"].toString();
+    if (type == "message_start") {
+        m_usage = event["message"].toObject()["usage"].toObject();
+    } else if (type == "content_block_start") {
+        m_content << event["content_block"];
+        m_input.clear();
+    } else if (type == "content_block_delta" && !m_content.isEmpty()) {
+        QJsonObject block = m_content.last().toObject();
+        const QJsonObject delta = event["delta"].toObject();
+        if (delta["type"] == "input_json_delta") {
+            m_input += delta["partial_json"].toString().toUtf8();
+            return;
+        }
+        for (const QString field : {"text", "thinking", "signature"})
+            if (delta.contains(field))
+                block[field] = block[field].toString() + delta[field].toString();
+        m_content.replace(m_content.size() - 1, block);
+    } else if (type == "content_block_stop" && !m_input.isEmpty()) {
+        QJsonObject block = m_content.last().toObject();
+        block["input"] = QJsonDocument::fromJson(m_input).object();
+        m_content.replace(m_content.size() - 1, block);
+        m_input.clear();
+    } else if (type == "message_delta") {
+        m_stop = event["delta"].toObject()["stop_reason"].toString();
+        const QJsonObject usage = event["usage"].toObject();
+        for (auto it = usage.begin(); it != usage.end(); ++it)
+            m_usage[it.key()] = it.value();
+    } else if (type == "message_stop") {
+        m_complete = true;
+    } else if (type == "error") {
+        m_problem = event["error"].toObject()["message"].toString().left(300);
+        if (m_problem.isEmpty())
+            m_problem = "unknown";
+    }
+}
 
 void Claude::use(const QString &who, const QString &address, const QString &key, const QString &model) {
     m_who = who;
@@ -22,6 +81,7 @@ void Claude::next(const QString &system, const QJsonArray &tools, const QJsonArr
     const QJsonObject body{
         {"model", m_model},
         {"max_tokens", 8000},
+        {"stream", true},
         {"system", system},
         {"tools", tools},
         {"messages", messages},
@@ -44,11 +104,34 @@ void Claude::send(const QByteArray &body, int attempt, std::function<void(const 
     auto *reply = m_network.post(request, body);
     m_running = reply;
     const int round = m_round;
-    connect(reply, &QNetworkReply::finished, this, [this, reply, round, body, attempt, done] {
+    const auto pieces = std::make_shared<Pieces>();
+    const auto streamed = [reply] { return reply->header(QNetworkRequest::ContentTypeHeader).toString().contains("event-stream"); };
+    connect(reply, &QNetworkReply::readyRead, this, [this, reply, round, pieces, streamed] {
+        if (round == m_round && streamed() && pieces->add(reply->readAll()))
+            emit saying(pieces->said());
+    });
+    connect(reply, &QNetworkReply::finished, this, [this, reply, round, body, attempt, done, pieces, streamed] {
         reply->deleteLater();
         if (round != m_round)
             return;
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        if (status == 200 && streamed()) {
+            pieces->add(reply->readAll() + '\n');
+            if (pieces->complete())
+                return done(pieces->reply());
+            emit saying({});
+            if (attempt < 2) {
+                QTimer::singleShot(1500 * (attempt + 1), this, [this, round, body, attempt, done] {
+                    if (round == m_round)
+                        send(body, attempt + 1, done);
+                });
+            } else if (pieces->problem().isEmpty()) {
+                done({{}, {}, tr("I couldn't reach %1. Check the connection.").arg(m_who), {}});
+            } else {
+                done({{}, {}, tr("%1 returned an error (%2): %3").arg(m_who).arg(status).arg(pieces->problem()), {}});
+            }
+            return;
+        }
         const QJsonObject answer = QJsonDocument::fromJson(reply->readAll()).object();
         const QString why = answer["error"].toObject()["message"].toString().left(300);
         if (status == 200 && answer["content"].isArray()) {

@@ -57,7 +57,19 @@ QJsonObject field(const QString &type, const QString &description) { return {{"t
 
 } // namespace
 
-Agent::Agent(Hands *hands, Brain *brain, QObject *parent) : QObject(parent), m_hands(hands), m_brain(brain) {}
+Agent::Agent(Hands *hands, Brain *brain, QObject *parent) : QObject(parent), m_hands(hands), m_brain(brain) {
+    connect(brain, &Brain::saying, this, [this](const QString &text) {
+        if (m_busy)
+            setSaying(text);
+    });
+}
+
+void Agent::setSaying(const QString &text) {
+    if (text == m_saying)
+        return;
+    m_saying = text;
+    emit sayingChanged();
+}
 
 // ---- A command, from start to finish ----
 
@@ -187,8 +199,10 @@ void Agent::think() {
                 words << block["text"].toString();
         }
         m_messages << QJsonObject{{"role", "assistant"}, {"content", reply.content}};
-        if (!calls.isEmpty())
+        if (!calls.isEmpty()) {
+            setSaying({}); // It was only thinking out loud.
             return execute(calls, 0, {});
+        }
         const QString answer = words.join('\n').trimmed();
         finish(answer.isEmpty() ? tr("Done.") : answer);
     }));
@@ -235,6 +249,7 @@ void Agent::finish(const QString &answer) {
     last.seconds = int(QDateTime::currentSecsSinceEpoch() - last.began);
     qCDebug(steps).noquote() << "ANSWER after" << last.seconds << "s:" << answer;
     emit changed();
+    setSaying({});
     emit finished(answer, last.fromPhone);
 }
 
