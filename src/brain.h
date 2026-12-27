@@ -11,6 +11,7 @@ struct Reply {
     QJsonArray content; // handed back untouched, so its reasoning carries on
     QString stop;
     QString problem; // ready to show; empty when the reply is good
+    QJsonObject usage;
 };
 
 // The model that decides what to do next. Tests use a fake.

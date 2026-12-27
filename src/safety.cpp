@@ -39,6 +39,12 @@ bool browser(const QString &windowClass) {
     return browsers.match(windowClass).hasMatch();
 }
 
+bool calculator(const QString &windowClass) {
+    static const QRegularExpression calculators("^(omacalc|gnome-calculator|org\\.gnome\\.calculator|kcalc|org\\.kde\\.(kcalc|kalk)|qalculate.*|galculator|speedcrunch)$",
+                                                QRegularExpression::CaseInsensitiveOption);
+    return calculators.match(windowClass).hasMatch();
+}
+
 bool ours(const QString &windowClass) { return windowClass.compare("fingerless", Qt::CaseInsensitive) == 0; }
 
 Key key(const QString &combo, const QString &windowClass) {
@@ -61,6 +67,10 @@ Key key(const QString &combo, const QString &windowClass) {
     static const QSet<QString> moves{"esc",    "escape", "tab",  "iso_left_tab", "up",     "down",     "left",
                                      "right",  "home",   "end",  "pgup",         "pgdn",   "pageup",   "pagedown",
                                      "prior",  "next",   "page_up", "page_down", "backspace"};
+    if (enters.contains(last) && mods.isEmpty() && calculator(windowClass)) {
+        result.harmless = true;
+        return result;
+    }
     result.enter = enters.contains(last);
     if (result.enter)
         return result;

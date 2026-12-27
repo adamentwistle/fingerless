@@ -25,10 +25,16 @@ public:
     virtual void call(const QString &tool, const QJsonObject &arguments, Done done) = 0;
     // Whether the screen is locked, when nothing may be typed or pressed.
     virtual void locked(std::function<void(bool)> done) = 0;
+    // The addresses of the open windows, the last one used first.
+    virtual void recent(std::function<void(const QStringList &)> done) { done({}); }
+    // Puts a floating window above the others, which focusing it doesn't.
+    virtual void raise(const QString &, std::function<void()> then) { then(); }
+    // Called when a command is likely, so the first one doesn't wait for anything to start.
+    virtual void getReady() {}
 };
 
 // hypruse, run as its own process and spoken to over the Model Context
-// Protocol. It starts with the first command and ends with the app.
+// Protocol. It starts once the window is opened, or with the first command, and ends with the app.
 class Hypruse : public Hands {
     Q_OBJECT
 
@@ -37,6 +43,9 @@ public:
     ~Hypruse() override;
     void call(const QString &tool, const QJsonObject &arguments, Done done) override;
     void locked(std::function<void(bool)> done) override;
+    void recent(std::function<void(const QStringList &)> done) override;
+    void raise(const QString &window, std::function<void()> then) override;
+    void getReady() override;
     static bool installed();
 
     // Most apps only list their controls while the desktop's accessibility switch is
@@ -49,6 +58,7 @@ private:
     void read();
     void fail(const QString &why);
     void send(const QJsonObject &message);
+    void hyprctl(const QStringList &arguments, std::function<void(const QByteArray &)> done);
 
     QString m_program;
     QProcess m_process;

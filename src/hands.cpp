@@ -128,19 +128,49 @@ void Hypruse::fail(const QString &why) {
         done({why, {}, {}, true});
 }
 
-void Hypruse::locked(std::function<void(bool)> done) {
+void Hypruse::getReady() {
+    if (installed())
+        start();
+}
+
+// Nothing comes back when hyprctl couldn't be run.
+void Hypruse::hyprctl(const QStringList &arguments, std::function<void(const QByteArray &)> done) {
     auto *ask = new QProcess(this);
     connect(ask, &QProcess::finished, this, [ask, done] {
-        const auto reply = QJsonDocument::fromJson(ask->readAllStandardOutput()).object();
         ask->deleteLater();
-        // Not knowing counts as locked: typing into a lock screen is worse than stopping.
-        done(reply["locked"].toBool(true));
+        done(ask->readAllStandardOutput());
     });
     connect(ask, &QProcess::errorOccurred, this, [ask, done](QProcess::ProcessError error) {
         if (error != QProcess::FailedToStart)
             return;
         ask->deleteLater();
-        done(true);
+        done({});
     });
-    ask->start("hyprctl", {"-j", "locked"});
+    ask->start("hyprctl", arguments);
+}
+
+void Hypruse::locked(std::function<void(bool)> done) {
+    // Not knowing counts as locked: typing into a lock screen is worse than stopping.
+    hyprctl({"-j", "locked"}, [done](const QByteArray &reply) { done(QJsonDocument::fromJson(reply).object()["locked"].toBool(true)); });
+}
+
+void Hypruse::recent(std::function<void(const QStringList &)> done) {
+    hyprctl({"-j", "clients"}, [done](const QByteArray &reply) {
+        QMap<int, QString> order;
+        for (const auto &value : QJsonDocument::fromJson(reply).array()) {
+            const QJsonObject window = value.toObject();
+            if (const int place = window["focusHistoryID"].toInt(-1); place >= 0)
+                order[place] = window["address"].toString();
+        }
+        done(order.values());
+    });
+}
+
+void Hypruse::raise(const QString &window, std::function<void()> then) {
+    hyprctl({"dispatch", "hl.dsp.window.alter_zorder({ mode = 'top', window = 'address:" + window + "' })"}, [this, window, then](const QByteArray &reply) {
+        if (reply.trimmed() == "ok")
+            return then();
+        // How Hyprland was told before its configuration moved to Lua.
+        hyprctl({"dispatch", "alterzorder", "top,address:" + window}, [then](const QByteArray &) { then(); });
+    });
 }

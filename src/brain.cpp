@@ -52,22 +52,22 @@ void Claude::send(const QByteArray &body, int attempt, std::function<void(const 
         const QJsonObject answer = QJsonDocument::fromJson(reply->readAll()).object();
         const QString why = answer["error"].toObject()["message"].toString().left(300);
         if (status == 200 && answer["content"].isArray()) {
-            done({answer["content"].toArray(), answer["stop_reason"].toString(), {}});
+            done({answer["content"].toArray(), answer["stop_reason"].toString(), {}, answer["usage"].toObject()});
         } else if ((status == 429 || status >= 500) && attempt < 2) {
             QTimer::singleShot(1500 * (attempt + 1), this, [this, round, body, attempt, done] {
                 if (round == m_round)
                     send(body, attempt + 1, done);
             });
         } else if (status == 0) {
-            done({{}, {}, tr("I couldn't reach %1. Check the connection.").arg(m_who)});
+            done({{}, {}, tr("I couldn't reach %1. Check the connection.").arg(m_who), {}});
         } else if (status == 401 || status == 403) {
-            done({{}, {}, tr("%1 rejected the API key. Check it in Settings.").arg(m_who)});
+            done({{}, {}, tr("%1 rejected the API key. Check it in Settings.").arg(m_who), {}});
         } else if (status == 402) {
-            done({{}, {}, tr("Your %1 account is out of credit.").arg(m_who)});
+            done({{}, {}, tr("Your %1 account is out of credit.").arg(m_who), {}});
         } else if (status == 429) {
-            done({{}, {}, tr("%1 is limiting this key. Try again in a minute.").arg(m_who)});
+            done({{}, {}, tr("%1 is limiting this key. Try again in a minute.").arg(m_who), {}});
         } else {
-            done({{}, {}, tr("%1 returned an error (%2): %3").arg(m_who).arg(status).arg(why)});
+            done({{}, {}, tr("%1 returned an error (%2): %3").arg(m_who).arg(status).arg(why), {}});
         }
     });
 }

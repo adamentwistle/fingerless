@@ -107,6 +107,11 @@ bool Backend::run(const QString &command) {
     return false;
 }
 
+void Backend::expect() {
+    if (missing().isEmpty())
+        m_hands->getReady();
+}
+
 void Backend::stop() { m_agent.stop(); }
 
 void Backend::answer(int id, bool yes) { m_agent.answer(id, yes); }

@@ -66,6 +66,8 @@ public:
     Q_INVOKABLE bool staysOn() const { return phoneMayUse() || startsAtLogin(); }
 
     Q_INVOKABLE bool run(const QString &command);
+    // The window came up, so a command is probably on its way.
+    Q_INVOKABLE void expect();
     Q_INVOKABLE void stop();
     Q_INVOKABLE void answer(int id, bool yes);
     Q_INVOKABLE void startFresh() { m_agent.startFresh(); }

@@ -18,6 +18,8 @@ bool terminal(const QString &windowClass);
 bool browser(const QString &windowClass);
 
 // Windows that must never be operated: our own, where the approvals are.
+// Where Enter only works out a sum.
+bool calculator(const QString &windowClass);
 bool ours(const QString &windowClass);
 
 struct Key {

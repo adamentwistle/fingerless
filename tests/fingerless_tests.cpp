@@ -172,6 +172,8 @@ QMap<QString, bool> translatables(const QString &folder, QStringList *problems) 
 class FakeHands : public Hands {
 public:
     QList<QPair<QString, QJsonObject>> done;
+    QStringList read; // windows it listed or took a picture of, which changes nothing
+    QStringList order;
     QJsonArray controls;
     bool isLocked = false;
     QString active, hidden;
@@ -185,9 +187,12 @@ public:
                                        {"workspace", 1}, {"at", QJsonArray{0, 0}}, {"size", QJsonArray{800, 600}}, {"visible", hidden != QString("0x") + name}};
             return reply({QJsonDocument(QJsonObject{{"windows", windows}, {"active_window", active}}).toJson(), {}, {}, false});
         }
+        if (tool == "ui" || tool == "screenshot")
+            read << arguments["window"].toString();
         if (tool == "ui")
             return reply({QJsonDocument(controls).toJson(), {}, {}, false});
-        done << qMakePair(tool, arguments);
+        if (tool != "screenshot")
+            done << qMakePair(tool, arguments);
         if (tool == "screenshot" && !pictures.isEmpty()) {
             QByteArray png;
             QBuffer buffer(&png);
@@ -199,6 +204,7 @@ public:
         reply({"ok", {}, {}, false});
     }
     void locked(std::function<void(bool)> reply) override { reply(isLocked); }
+    void recent(std::function<void(const QStringList &)> reply) override { reply(order); }
     QStringList tools() const {
         QStringList names;
         for (const auto &one : done)
@@ -214,6 +220,7 @@ public:
     QJsonArray seen;
     QStringList offered;
     bool hang = false;
+    bool together = false; // all steps in one turn
 
     void next(const QString &, const QJsonArray &tools, const QJsonArray &messages, std::function<void(const Reply &)> reply) override {
         seen = messages;
@@ -223,9 +230,13 @@ public:
         if (hang)
             return;
         if (steps.isEmpty())
-            return reply({QJsonArray{QJsonObject{{"type", "text"}, {"text", "All done."}}}, "end_turn", {}});
-        const auto step = steps.takeFirst();
-        reply({QJsonArray{QJsonObject{{"type", "tool_use"}, {"id", "t"}, {"name", step.first}, {"input", step.second}}}, "tool_use", {}});
+            return reply({QJsonArray{QJsonObject{{"type", "text"}, {"text", "All done."}}}, "end_turn", {}, {}});
+        QJsonArray calls;
+        do {
+            const auto step = steps.takeFirst();
+            calls << QJsonObject{{"type", "tool_use"}, {"id", "t"}, {"name", step.first}, {"input", step.second}};
+        } while (together && !steps.isEmpty());
+        reply({calls, "tool_use", {}, {}});
     }
     void cancel() override {}
     // What the last step was told.
@@ -336,6 +347,8 @@ private slots:
         QVERIFY(!Safety::key("", "slack").valid);
         QVERIFY(Safety::key("ctrl+l", "brave-browser").search);
         QVERIFY(!Safety::key("ctrl+l", "slack").search);
+        QVERIFY(Safety::key("enter", "omacalc").harmless);
+        QVERIFY(!Safety::key("enter", "libreoffice-calc").harmless);
     }
 
     void sendingWaitsForAYes() {
@@ -351,6 +364,115 @@ private slots:
         QVERIFY(desk.agent.answer(desk.agent.question()->id, true));
         QTRY_COMPARE(desk.answer(), QString("All done."));
         QCOMPARE(desk.hands.done.last().second["name"].toString(), QString("Send"));
+    }
+
+    // Only what a command names or points at is read before the model asks.
+    void readsAheadOnlyWhatWasMeant_data() {
+        QTest::addColumn<QString>("command");
+        QTest::addColumn<QString>("read");
+        QTest::newRow("named") << "Archive the first chat in Slack" << "0xslack";
+        QTest::newRow("pointed at") << "Summarise this page" << "0xbrave-browser";
+        QTest::newRow("at the end") << "What does it say here?" << "0xbrave-browser";
+        QTest::newRow("neither") << "Open the calculator and work out 18% of 240" << "";
+        QTest::newRow("a file to open") << "Open file notes.txt" << "";
+        QTest::newRow("this week") << "What's on this week" << "";
+        QTest::newRow("two of them") << "Copy it from Slack to Brave" << "";
+        QTest::newRow("ourselves") << "Close Fingerless" << "";
+    }
+    void readsAheadOnlyWhatWasMeant() {
+        QFETCH(QString, command);
+        QFETCH(QString, read);
+        Desk desk;
+        desk.hands.order = {"0xfingerless", "0xbrave-browser", "0xslack"};
+        desk.hands.controls = {control("push button", "Archive")};
+        desk.agent.start(command);
+        QTRY_COMPARE(desk.answer(), QString("All done."));
+        QCOMPARE(desk.hands.read, read.isEmpty() ? QStringList() : QStringList{read});
+        const QString told = QJsonDocument(desk.brain.seen).toJson();
+        QCOMPARE(told.contains("Archive”"), !read.isEmpty());
+    }
+
+    void aWindowWithNothingListedIsShown() {
+        Desk desk;
+        desk.brain.steps = {{"read_window", {{"window", "0xslack"}}}, {"click_at", {{"x", 50}, {"y", 50}, {"what", "row"}}}};
+        desk.agent.start("go");
+        QTRY_COMPARE(desk.answer(), QString("All done."));
+        // The click could go by that picture, with no turn spent asking for one.
+        QCOMPARE(desk.hands.tools(), QStringList({"hypr", "pointer"}));
+        const auto result = desk.brain.seen.last().toObject()["content"].toArray().last().toObject()["content"].toArray();
+        QCOMPARE(result.first().toObject()["type"].toString(), QString("image"));
+    }
+
+    void fillsInAndSendsInOneTurn() {
+        Desk desk;
+        desk.hands.controls = {control("text entry", "Message Sam", 10, 500, "Running late"), control("push button", "Send", 700, 500)};
+        desk.brain.together = true;
+        desk.brain.steps = {{"read_window", {{"window", "0xslack"}}}, {"write", {{"element", 1}, {"text", "Running late"}}}, {"press", {{"element", 2}}}};
+        desk.agent.start("tell Sam I'm late");
+        QTRY_VERIFY(desk.agent.question());
+        QVERIFY(desk.agent.question()->detail.contains("Running late"));
+        desk.agent.answer(desk.agent.question()->id, true);
+        QTRY_COMPARE(desk.answer(), QString("All done."));
+        QCOMPARE(desk.hands.done.last().second["name"].toString(), QString("Send"));
+
+        // A press moves things about, so nothing after it goes by the old numbers.
+        Desk twice;
+        twice.hands.controls = {control("push button", "Priya Shah"), control("push button", "Archive")};
+        twice.brain.together = true;
+        twice.brain.steps = {{"read_window", {{"window", "0xslack"}}}, {"press", {{"element", 1}}}, {"press", {{"element", 2}}}};
+        twice.agent.start("go");
+        QTRY_COMPARE(twice.answer(), QString("All done."));
+        QCOMPARE(twice.hands.done.size(), 1);
+    }
+
+    // Fields in web pages refuse to be filled in from outside.
+    void typesWhereAFieldCannotBeFilledIn() {
+        class Page : public FakeHands {
+        public:
+            void call(const QString &tool, const QJsonObject &arguments, Done reply) override {
+                if (tool == "click_ui" && arguments.contains("text"))
+                    return reply({"entry 'Message' has no editable text", {}, {}, true});
+                FakeHands::call(tool, arguments, std::move(reply));
+            }
+        };
+        for (const QString words : {"Hello", "Hello\nthere"}) {
+            Page hands;
+            hands.controls = {control("entry", "Message")};
+            FakeBrain brain;
+            brain.steps = {{"read_window", {{"window", "0xslack"}}}, {"write", {{"element", 1}, {"text", words}}}};
+            Agent agent(&hands, &brain);
+            agent.settle = 0;
+            agent.start("go");
+            QTRY_COMPARE(agent.log().last().answer, QString("All done."));
+            if (words.contains('\n')) {
+                QVERIFY(hands.done.isEmpty());
+                continue;
+            }
+            QCOMPARE(hands.tools(), QStringList({"click_ui", "keyboard", "keyboard"}));
+            QCOMPARE(hands.done[1].second["keys"].toString(), QString("ctrl+a"));
+            QCOMPARE(hands.done[2].second["text"].toString(), words);
+        }
+    }
+
+    void waitsForAWindowToChangeAndSettle() {
+        class Slow : public FakeHands {
+        public:
+            int looks = 0, changesAt = 0;
+            void call(const QString &tool, const QJsonObject &arguments, Done reply) override {
+                if (tool == "ui")
+                    controls = {control("push button", ++looks > changesAt ? "After" : "Before")};
+                FakeHands::call(tool, arguments, std::move(reply));
+            }
+        } hands;
+        FakeBrain brain;
+        Agent agent(&hands, &brain);
+        agent.settle = 600;
+        hands.changesAt = 3; // after it was listed, and two looks later
+        brain.steps = {{"read_window", {{"window", "0xslack"}}}, {"key", {{"window", "0xslack"}, {"keys", "tab"}}}};
+        agent.start("go");
+        QTRY_COMPARE(agent.log().last().answer, QString("All done."));
+        QVERIFY(brain.told().contains("After"));
+        QVERIFY2(hands.looks <= 8, qPrintable(QString::number(hands.looks)));
     }
 
     void aNameThatIsNotThereIsNotAnUnreadableWindow() {

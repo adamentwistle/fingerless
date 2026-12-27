@@ -80,7 +80,8 @@ private:
         };
     }
 
-    void begin(const QString &command, const QString &windows);
+    void begin(const QString &command, const QJsonArray &open, const QString &active);
+    void meant(const QString &command, const QJsonArray &open, const QString &active, std::function<void(const QString &)> then);
     void think();
     void execute(const QJsonArray &calls, int index, QJsonArray results);
     void perform(const QString &tool, const QJsonObject &input, Done done);
@@ -89,7 +90,9 @@ private:
     void windows(std::function<void(const QJsonArray &, const QString &)> then);
     void withWindow(const QString &address, Done failed, std::function<void(const QJsonObject &)> then);
     void read(const QString &window, const QString &name, int offset, bool words, Done done);
-    void report(const QString &note, const QString &window, Done done);
+    void report(const QString &note, const QString &window, Done done, bool keepNumbers = false);
+    void settled(const QString &window, const QString &before, const QString &last, int waited, std::function<void()> then);
+    void picture(const QString &window, Done done);
     void stepAside(const QString &window, std::function<void()> then);
     void typedText(const QString &window, std::function<void(const QString &)> then);
     void approve(const QJsonObject &window, const QString &what, const QString &why, bool needed, Done failed, std::function<void()> then);
@@ -115,6 +118,7 @@ private:
     int m_run = 0;
     int m_steps = 0;
     bool m_busy = false;
+    bool m_more = false; // whether the model asked for something else straight after this
     QVector<Exchange> m_log;
     QJsonArray m_messages;
     QDateTime m_lastUsed;
@@ -124,6 +128,7 @@ private:
 
     QVector<Element> m_elements;
     qsizetype m_numbered = 0; // how many were listed before these
+    QHash<QString, QString> m_listed; // what each window last listed, to tell when it has changed
     std::optional<Picture> m_picture;
     std::optional<QPointF> m_moved; // where a click was held back because the picture had changed
     QHash<QString, QString> m_typed; // what was typed into a window and not yet sent

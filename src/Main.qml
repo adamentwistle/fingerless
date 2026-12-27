@@ -50,7 +50,13 @@ ApplicationWindow {
     }
 
     onClosing: close => { close.accepted = false; leave() }
-    onVisibleChanged: if (visible && !settings) command.forceActiveFocus()
+    onVisibleChanged: {
+        if (!visible)
+            return
+        backend.expect()
+        if (!settings)
+            command.forceActiveFocus()
+    }
 
     Shortcut { sequences: ["F1", "Ctrl+?"]; onActivated: help.opened ? help.close() : help.open() }
     Shortcut { sequence: "Ctrl+Q"; onActivated: Qt.exit(0) }
