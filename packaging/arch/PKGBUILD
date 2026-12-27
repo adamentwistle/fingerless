@@ -1,0 +1,30 @@
+# Maintainer: adamentwistle <https://github.com/adamentwistle>
+pkgname=fingerless
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Operates any app on a Hyprland desktop from a typed or spoken command'
+arch=('x86_64' 'aarch64')
+url='https://github.com/adamentwistle/fingerless'
+license=('LicenseRef-fingerless')
+options=('!debug')
+depends=('gcc-libs' 'glibc' 'hicolor-icon-theme' 'hyprland' 'hypruse' 'libnotify' 'qt6-base' 'qt6-declarative' 'qt6-svg' 'qt6-wayland' 'xdg-utils')
+makedepends=('cmake' 'gcc' 'make')
+optdepends=('tailscale: pairing with Thumbless on a phone'
+            'superwhisper-bin: speaking commands')
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+build() {
+  cd "$pkgname-$pkgver"
+  ./bin/build
+}
+
+check() {
+  cd "$pkgname-$pkgver"
+  ctest --test-dir build --output-on-failure
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+  DESTDIR="$pkgdir" cmake --install build --prefix /usr
+}

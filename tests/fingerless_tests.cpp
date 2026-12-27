@@ -1,3 +1,4 @@
+#include <QBuffer>
 #include <QDir>
 #include <QFile>
 #include <QJsonDocument>
@@ -173,18 +174,26 @@ public:
     QList<QPair<QString, QJsonObject>> done;
     QJsonArray controls;
     bool isLocked = false;
+    QString active, hidden;
+    QList<QImage> pictures; // the last one stays
 
     void call(const QString &tool, const QJsonObject &arguments, Done reply) override {
         if (tool == "desktop") {
             QJsonArray windows;
             for (const char *name : {"slack", "brave-browser", "Alacritty", "fingerless"})
                 windows << QJsonObject{{"address", QString("0x") + name}, {"class", name}, {"title", QString("Title of ") + name},
-                                       {"workspace", 1}, {"at", QJsonArray{0, 0}}, {"size", QJsonArray{800, 600}}};
-            return reply({QJsonDocument(QJsonObject{{"windows", windows}}).toJson(), {}, {}, false});
+                                       {"workspace", 1}, {"at", QJsonArray{0, 0}}, {"size", QJsonArray{800, 600}}, {"visible", hidden != QString("0x") + name}};
+            return reply({QJsonDocument(QJsonObject{{"windows", windows}, {"active_window", active}}).toJson(), {}, {}, false});
         }
         if (tool == "ui")
             return reply({QJsonDocument(controls).toJson(), {}, {}, false});
         done << qMakePair(tool, arguments);
+        if (tool == "screenshot" && !pictures.isEmpty()) {
+            QByteArray png;
+            QBuffer buffer(&png);
+            (pictures.size() > 1 ? pictures.takeFirst() : pictures.first()).save(&buffer, "PNG");
+            return reply({R"({"geometry":[0,0,800,600],"scale":0.5})", png.toBase64(), "image/png", false});
+        }
         if (tool == "screenshot")
             return reply({R"({"geometry":[0,0,800,600],"scale":0.5})", "abc", "image/jpeg", false});
         reply({"ok", {}, {}, false});
@@ -319,6 +328,8 @@ private slots:
         for (const char *keys : {"delete", "ctrl+w", "ctrl+j", "ctrl+m", "e", "ctrl+d", "alt+f4", "ctrl+s", "ctrl+shift+delete"})
             QVERIFY2(!Safety::key(keys, "slack").harmless && !Safety::key(keys, "slack").enter, keys);
         QVERIFY(!Safety::key("ctrl+v", "Alacritty").harmless);
+        QVERIFY(Safety::key("ctrl+shift+n", "brave-browser").harmless);
+        QVERIFY(!Safety::key("ctrl+shift+n", "folio").harmless);
         QVERIFY(!Safety::key("ctrl+r", "com.mitchellh.ghostty").harmless);
         QVERIFY(Safety::key("up", "Alacritty").harmless);
         QVERIFY(!Safety::key("super+q", "slack").valid);
@@ -340,6 +351,54 @@ private slots:
         QVERIFY(desk.agent.answer(desk.agent.question()->id, true));
         QTRY_COMPARE(desk.answer(), QString("All done."));
         QCOMPARE(desk.hands.done.last().second["name"].toString(), QString("Send"));
+    }
+
+    void aNameThatIsNotThereIsNotAnUnreadableWindow() {
+        Desk desk;
+        desk.brain.steps = {{"read_window", {{"window", "0xslack"}, {"name", "Archive"}}}};
+        desk.agent.start("open the archive");
+        QTRY_COMPARE(desk.answer(), QString("All done."));
+        QVERIFY(desk.brain.told().contains("Nothing listed there has “Archive” in its name"));
+    }
+
+    void appsAreAskedToListTheirControls_data() {
+        QTest::addColumn<bool>("wanted");
+        QTest::newRow("on") << true;
+        QTest::newRow("off") << false;
+    }
+
+    void appsAreAskedToListTheirControls() {
+        QFETCH(bool, wanted);
+        QTemporaryDir dir;
+        QFile program(dir.filePath("hypruse"));
+        QVERIFY(program.open(QIODevice::WriteOnly));
+        program.write("#!/bin/sh\necho \"$* $HYPRUSE_LAUNCH_A11Y\" >> \"" + dir.filePath("asked").toUtf8() + "\"\n");
+        program.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        program.close();
+        const auto asked = [&] {
+            QFile file(dir.filePath("asked"));
+            return file.open(QIODevice::ReadOnly) ? QString::fromUtf8(file.readAll()) : QString();
+        };
+        Hypruse hands(nullptr, program.fileName());
+        hands.setAppsDescribe(wanted);
+        bool ended = false;
+        hands.call("desktop", {}, [&](const Outcome &) { ended = true; });
+        QTRY_VERIFY(ended);
+        QTRY_VERIFY(asked().contains(wanted ? "a11y on" : "\n"));
+        QCOMPARE(asked().contains("a11y on"), wanted);
+        QCOMPARE(asked().contains(" 1\n"), wanted);
+    }
+
+    void aSecondCommandIsNotDroppedInSilence() {
+        QTemporaryDir dir;
+        FakeHands hands;
+        FakeBrain brain;
+        brain.hang = true;
+        Backend backend(&hands, &brain, dir.filePath("s.json"));
+        backend.store()->set("key_anthropic", "k");
+        QVERIFY(backend.run("open the archive"));
+        QVERIFY(!backend.run("close it"));
+        QVERIFY(backend.notice().contains("close it"));
     }
 
     void aNumberFromAnOldListIsRefused() {
@@ -409,6 +468,30 @@ private slots:
             QVERIFY(desk.agent.question()->detail.contains("rm -rf notes"));
     }
 
+    void ourWindowStepsAsideForKeys_data() {
+        QTest::addColumn<QString>("active");
+        QTest::addColumn<QString>("hidden");
+        QTest::addColumn<bool>("stepsAside");
+        QTest::newRow("ours in front") << "0xfingerless" << "" << true;
+        QTest::newRow("someone at work elsewhere") << "0xAlacritty" << "" << false;
+        QTest::newRow("on another workspace") << "0xfingerless" << "0xslack" << false;
+    }
+
+    void ourWindowStepsAsideForKeys() {
+        QFETCH(QString, active);
+        QFETCH(QString, hidden);
+        QFETCH(bool, stepsAside);
+        Desk desk;
+        desk.hands.active = active;
+        desk.hands.hidden = hidden;
+        desk.brain.steps = {{"key", {{"window", "0xslack"}, {"keys", "ctrl+shift+n"}}}};
+        desk.agent.start("go");
+        QTRY_VERIFY(desk.agent.question());
+        desk.agent.answer(desk.agent.question()->id, true);
+        QTRY_COMPARE(desk.answer(), QString("All done."));
+        QCOMPARE(desk.hands.tools(), stepsAside ? QStringList({"hypr", "keyboard"}) : QStringList({"keyboard"}));
+    }
+
     void newLinesCountAsEnter() {
         Desk desk;
         desk.brain.steps = {{"type", {{"window", "0xAlacritty"}, {"text", "reboot\n"}}}};
@@ -416,6 +499,42 @@ private slots:
         QTRY_VERIFY(desk.agent.question());
         QVERIFY(desk.agent.question()->detail.contains("reboot"));
         QVERIFY(desk.hands.done.isEmpty());
+    }
+
+    void clicksWaitForAPictureThatStillHolds() {
+        const auto list = [](int top) {
+            QImage image(400, 300, QImage::Format_RGB32);
+            image.fill(Qt::black);
+            for (int x = 20; x < 90; x += 4)
+                for (int y = top; y < top + 10; ++y)
+                    image.setPixel(x, y, qRgb(255, 255, 255));
+            return image;
+        };
+        const QPair<QString, QJsonObject> see{"see", {{"window", "0xslack"}}}, click{"click_at", {{"x", 50}, {"y", 55}, {"what", "row"}}};
+        const auto clicks = [](const Desk &desk) { return desk.hands.tools().count("pointer"); };
+
+        Desk still;
+        still.hands.pictures = {list(50)};
+        still.brain.steps = {see, click};
+        still.agent.start("go");
+        QTRY_COMPARE(still.answer(), QString("All done."));
+        QCOMPARE(clicks(still), 1);
+
+        Desk moving;
+        moving.hands.pictures = {list(50), list(120)};
+        moving.brain.steps = {see, click};
+        moving.agent.start("go");
+        QTRY_COMPARE(moving.answer(), QString("All done."));
+        QCOMPARE(clicks(moving), 0);
+        QVERIFY(moving.brain.told().contains("nothing was clicked"));
+
+        // A video never holds still, so asking for the same point again gets it.
+        Desk video;
+        video.hands.pictures = {list(50), list(120), list(50), list(120)};
+        video.brain.steps = {see, click, see, click};
+        video.agent.start("go");
+        QTRY_COMPARE(video.answer(), QString("All done."));
+        QCOMPARE(clicks(video), 1);
     }
 
     void unnamedPointsBesideUnsentTextAsk() {
@@ -487,6 +606,43 @@ private slots:
         QCOMPARE(Apps::find("text", apps).command, QString("xdg-terminal-exec notes"));
         QVERIFY(Apps::find("notes", apps).command.isEmpty());
         QVERIFY(Apps::find("calc; rm -rf /", apps).command.isEmpty());
+    }
+
+    void chromiumAppsAreToldToListTheirControls() {
+        QTemporaryDir dir;
+        const auto program = [&](const QString &name, const QByteArray &contents) {
+            QDir(dir.path()).mkpath(QFileInfo(name).path());
+            write(dir.filePath(name), contents);
+            QFile::setPermissions(dir.filePath(name), QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+            return dir.filePath(name);
+        };
+        const QString flag = " --force-renderer-accessibility";
+        const QString chat = program("chat/chat", "ELF"), script = program("notes", "#!/bin/sh\nexec electron app.asar \"$@\"\n"), plain = program("calc", "ELF");
+        write(dir.filePath("chat/icudtl.dat"), "");
+        QCOMPARE(Apps::listingControls(chat + " --quiet"), chat + flag + " --quiet");
+        QCOMPARE(Apps::listingControls(script), script + flag);
+        QCOMPARE(Apps::listingControls(plain + " --big"), plain + " --big");
+        QCOMPARE(Apps::listingControls("xdg-terminal-exec notes"), QString("xdg-terminal-exec notes"));
+    }
+
+    void anOpenAppIsNotOpenedAgain() {
+        QTemporaryDir dir;
+        QDir(dir.path()).mkdir("applications");
+        write(dir.filePath("applications/chat.desktop"), "[Desktop Entry]\nName=Zed Chat\nExec=chat\nStartupWMClass=Slack\n");
+        const QByteArray before = qgetenv("XDG_DATA_HOME");
+        qputenv("XDG_DATA_HOME", dir.path().toUtf8());
+        const auto restore = qScopeGuard([&] { before.isEmpty() ? qunsetenv("XDG_DATA_HOME") : qputenv("XDG_DATA_HOME", before); });
+        Desk desk;
+        desk.brain.steps = {{"open_app", {{"name", "Zed Chat"}}}};
+        desk.agent.start("open the chat");
+        QTRY_COMPARE(desk.answer(), QString("All done."));
+        QVERIFY(desk.brain.told().contains("already open"));
+        QVERIFY(desk.brain.told().contains("0xslack"));
+        QVERIFY(desk.hands.done.isEmpty());
+
+        desk.brain.steps = {{"open_app", {{"name", "Zed Chat"}, {"another", true}}}};
+        desk.agent.start("open a second one");
+        QTRY_VERIFY(desk.hands.tools().contains("launch"));
     }
 
     void settingsArePrivate() {

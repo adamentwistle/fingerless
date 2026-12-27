@@ -76,23 +76,33 @@ for what you use.
 | [Anthropic](https://platform.claude.com/settings/keys) | Claude, straight from the maker |
 | Your own server | Anything that speaks Anthropic's format, such as a proxy on this computer or over Tailscale |
 
-1. Install [hypruse](https://github.com/IlyasKhallouki/hypruse), which does the pressing and typing (tested with 0.16.1):
+1. Install it. On Omarchy, or on Arch with [yay](https://github.com/Jguer/yay), this is all it takes:
 
    ```sh
-   yay -S hypruse        # or: uv tool install hypruse
+   git clone https://github.com/adamentwistle/fingerless && yay -Bi fingerless/packaging/arch
    ```
 
-2. Build and install Fingerless. On Omarchy, `omarchy-pkg-add base-devel cmake qt6-base qt6-declarative qt6-svg qt6-wayland` gets you what it needs.
+   It also brings in [hypruse](https://github.com/IlyasKhallouki/hypruse), which does the pressing and typing. To update, run
+   `git -C fingerless pull` and then the `yay` part again. To remove it, run `sudo pacman -R fingerless`.
 
-   ```sh
-   git clone https://github.com/adamentwistle/fingerless
-   cd fingerless
-   bin/build
-   cmake --install build --prefix ~/.local
-   ```
+2. Open Fingerless from your launcher and add your key in **Settings**.
+3. Try something harmless first, like "open the calculator and work out 18% of 240".
 
-3. Open Fingerless from your launcher and add your key in **Settings**.
-4. Try something harmless first, like "open the calculator and work out 18% of 240".
+<details>
+<summary><b>On another system, or from the latest code</b></summary>
+<br>
+
+You need Hyprland, a C++20 compiler, CMake, and Qt 6 with its declarative, SVG and Wayland modules.
+
+```sh
+uv tool install hypruse        # tested with 0.16.1 and 0.17.0
+git clone https://github.com/adamentwistle/fingerless
+cd fingerless
+bin/build
+cmake --install build --prefix ~/.local
+```
+
+</details>
 
 > [!TIP]
 > To open it with a key on Omarchy, add this to `~/.config/hypr/bindings.lua`, with any keys you like:
@@ -146,8 +156,10 @@ flowchart LR
     C -- "Finished" --> G["Tell you"]
 ```
 
-It reads windows through Linux's accessibility support, the same way a screen reader does. Some apps don't offer that, and then
-it works from a picture of the window instead, which is slower and less certain.
+It reads windows through Linux's accessibility support, the same way a screen reader does. It turns that support on when you give
+it a command, and it stays on until you log out. You can switch this off in Settings under **Reading apps**. Slack and similar
+apps only list their controls if Fingerless opened them. When an app lists nothing, it works from a picture of the window instead,
+which is slower and less certain. Before it clicks on a picture, it checks that the spot still looks the same.
 
 ## Privacy and safety
 

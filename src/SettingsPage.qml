@@ -160,6 +160,13 @@ Flickable {
             Choice { visible: backend.phoneName !== ""; text: qsTr("Forget this phone"); onClicked: backend.forgetPhone() }
         }
 
+        Heading { text: qsTr("Reading apps") }
+        RowLayout {
+            Layout.fillWidth: true
+            Note { text: qsTr("Ask apps to list their buttons and fields. It is much quicker and surer than going by pictures. This turns on the desktop's accessibility support, as a screen reader does") }
+            Switch { checked: backend.appsDescribe; onToggled: backend.setAppsDescribe(checked) }
+        }
+
         Heading { text: qsTr("Always ready") }
         RowLayout {
             Layout.fillWidth: true

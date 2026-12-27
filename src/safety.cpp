@@ -81,7 +81,24 @@ Key key(const QString &combo, const QString &windowClass) {
         result.harmless = result.harmless || edits.contains(last);
         result.search = browser(windowClass) && (last == "l" || last == "t" || last == "f");
     }
+    // A new window, or a private one.
+    if (last == "n" && browser(windowClass) && mods.contains("ctrl") && !mods.contains("alt"))
+        result.harmless = true;
     return result;
+}
+
+bool changed(const QImage &before, const QImage &now, const QPoint &spot) {
+    if (before.isNull() || now.isNull())
+        return false; // Nothing to go by.
+    if (before.size() != now.size())
+        return true;
+    const QRect around = QRect(spot - QPoint(48, 12), QSize(97, 25)).intersected(before.rect());
+    int differ = 0;
+    for (int y = around.top(); y <= around.bottom(); ++y)
+        for (int x = around.left(); x <= around.right(); ++x)
+            differ += qAbs(qGray(before.pixel(x, y)) - qGray(now.pixel(x, y))) > 40;
+    // A blinking cursor is far less than this, and another line of text is more.
+    return differ * 100 > around.width() * around.height() * 5;
 }
 
 } // namespace Safety

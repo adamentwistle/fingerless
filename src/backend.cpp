@@ -50,6 +50,9 @@ Backend::Backend(Hands *hands, Brain *brain, const QString &settings, QObject *p
     // Tailscale may come up after us or change address, and announces neither to other programs.
     m_serve.setInterval(30000);
     connect(&m_serve, &QTimer::timeout, this, &Backend::serve);
+    m_agent.appsDescribe = appsDescribe();
+    if (auto *hypruse = qobject_cast<Hypruse *>(m_hands))
+        hypruse->setAppsDescribe(appsDescribe());
     useBrain();
     usePhone();
     serve();
@@ -98,7 +101,10 @@ bool Backend::run(const QString &command) {
         say(problem);
         return false;
     }
-    return m_agent.start(command);
+    if (!m_agent.busy())
+        return m_agent.start(command);
+    say(tr("I'm still busy with the last command, so I didn't start “%1”.").arg(command));
+    return false;
 }
 
 void Backend::stop() { m_agent.stop(); }
@@ -219,6 +225,16 @@ void Backend::pair(const QString &name, const QString &address) { m_phone.pair(n
 void Backend::forgetPhone() { m_phone.forget(); }
 
 // ---- Starting at login ----
+
+void Backend::setAppsDescribe(bool on) {
+    m_store.set("appsDescribe", on ? "yes" : "no");
+    m_agent.appsDescribe = on;
+    if (auto *hypruse = qobject_cast<Hypruse *>(m_hands)) {
+        hypruse->setAppsDescribe(on);
+        hypruse->askAppsToDescribe(on);
+    }
+    emit settingsChanged();
+}
 
 bool Backend::startsAtLogin() const { return m_real && QFile::exists(autostartFile()); }
 

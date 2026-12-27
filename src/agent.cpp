@@ -1,6 +1,7 @@
 #include "agent.h"
 
 #include <QJsonDocument>
+#include <QLineF>
 #include <QLoggingCategory>
 #include <QProcess>
 #include <QTimer>
@@ -55,6 +56,7 @@ bool Agent::start(const QString &command, bool fromPhone) {
     m_steps = 0;
     forgetElements();
     m_picture.reset();
+    m_moved.reset();
     m_typed.clear();
     m_searching.clear();
     Exchange exchange;
@@ -160,6 +162,7 @@ void Agent::finish(const QString &answer) {
     Exchange &last = m_log.last();
     last.answer = answer;
     last.seconds = int(QDateTime::currentSecsSinceEpoch() - last.began);
+    qCDebug(steps).noquote() << "ANSWER after" << last.seconds << "s:" << answer;
     emit changed();
     emit finished(answer, last.fromPhone);
 }
@@ -192,6 +195,7 @@ void Agent::show(const QString &step) {
 void Agent::ask(const QString &title, const QString &detail, const QString &yes, std::function<void(bool)> then) {
     m_question = Question{++m_lastQuestion, title, detail, yes};
     m_answered = live(then);
+    qCDebug(steps).noquote() << "QUESTION" << title << detail;
     emit changed();
     // Someone who asked from their phone and walked off shouldn't leave a button waiting here.
     if (m_log.last().fromPhone)
@@ -316,11 +320,13 @@ void Agent::read(const QString &window, const QString &name, int offset, bool wo
         input["offset"] = offset;
     if (words)
         input["actionable"] = false;
-    m_hands->call("ui", input, live([this, window, done](const Outcome &outcome) {
+    m_hands->call("ui", input, live([this, window, name, words, done](const Outcome &outcome) {
         forgetElements();
         if (outcome.failed)
             return done(outcome);
         const auto json = QJsonDocument::fromJson(outcome.text.toUtf8());
+        if (json.isArray() && json.array().isEmpty() && !name.isEmpty())
+            return done(good("Nothing listed there has “" + name + "” in its name. " + (words ? "Try without a name." : "Try with words, or without a name.")));
         if (!json.isArray() || json.array().isEmpty())
             return done(good("This window doesn't list any controls. Use see for a picture of it."));
         QStringList lines, notes;
@@ -410,7 +416,7 @@ void Agent::openApp(const QJsonObject &input, Done done) {
     }
     const auto open = [=, this] {
         show(tr("Opening %1").arg(app.name));
-        QJsonObject launch{{"command", app.command}, {"wait_s", 12}};
+        QJsonObject launch{{"command", appsDescribe ? Apps::listingControls(app.command) : app.command}, {"wait_s", 12}};
         if (!input["behind"].toBool())
             launch["background"] = false;
         m_hands->call("launch", launch, live([=, this](const Outcome &outcome) {
@@ -419,11 +425,19 @@ void Agent::openApp(const QJsonObject &input, Done done) {
             report(outcome.text, QJsonDocument::fromJson(outcome.text.toUtf8()).object()["address"].toString(), done);
         }));
     };
-    // Some launcher entries act at once, such as one that shuts the computer down.
-    if (!Safety::riskyLabel(app.name))
-        return open();
-    ask(tr("Open “%1”?").arg(app.name), {}, tr("Allow"), [=](bool yes) {
-        yes ? open() : done(bad("The user said no. Stop here and ask what they would like instead."));
+    windows([=, this](const QJsonArray &now, const QString &active) {
+        QJsonArray already;
+        for (const auto &window : now)
+            if (window.toObject()["class"].toString().compare(app.windowClass, Qt::CaseInsensitive) == 0)
+                already << window;
+        if (!already.isEmpty() && !input["another"].toBool())
+            return done(good(app.name + " is already open, so nothing was opened. Use its window, or set another to true if the user wants a new one:\n<screen>\n" + describe(already, active) + "\n</screen>"));
+        // Some launcher entries act at once, such as one that shuts the computer down.
+        if (!Safety::riskyLabel(app.name))
+            return open();
+        ask(tr("Open “%1”?").arg(app.name), {}, tr("Allow"), [=](bool yes) {
+            yes ? open() : done(bad("The user said no. Stop here and ask what they would like instead."));
+        });
     });
 }
 
@@ -451,7 +465,7 @@ void Agent::see(const QJsonObject &input, Done done) {
                 const QJsonObject about = QJsonDocument::fromJson(outcome.text.toUtf8()).object();
                 const QJsonArray where = about["geometry"].toArray();
                 if (where.size() == 4 && about["scale"].toDouble() > 0)
-                    m_picture = Picture{address, {where[0].toDouble(), where[1].toDouble(), where[2].toDouble(), where[3].toDouble()}, about["scale"].toDouble()};
+                    m_picture = Picture{address, {where[0].toDouble(), where[1].toDouble(), where[2].toDouble(), where[3].toDouble()}, about["scale"].toDouble(), QImage::fromData(QByteArray::fromBase64(outcome.image))};
             }
             Outcome result = outcome;
             if (!outcome.failed)
@@ -500,7 +514,7 @@ void Agent::press(const QJsonObject &input, Done done) {
                 show(tr("Pressing %1").arg(shorten(wanted.name, 40)));
                 locate([=, this](int index) {
                     // Through the app itself, never the mouse, which would hit whatever is on top: our own window, for one.
-                    m_hands->call("click_ui", {{"window", wanted.window}, {"name", wanted.name}, {"index", index}, {"double", input["double"].toBool()}, {"background", true}},
+                    m_hands->call("click_ui", {{"window", wanted.window}, {"name", wanted.name}, {"index", index}, {"background", true}},
                                   live([=, this](const Outcome &outcome) {
                                       if (outcome.failed)
                                           return done(outcome);
@@ -570,16 +584,36 @@ void Agent::key(const QJsonObject &input, Done done) {
         const bool needed = input["commits"].toBool() || (verdict.enter ? !searching : !verdict.harmless);
         approve(window, verdict.enter && Safety::terminal(program) ? tr("Run this in the terminal?") : tr("Press %1?").arg(keys), input["purpose"].toString(), needed, done, [=, this] {
             show(tr("Pressing %1").arg(keys));
-            m_hands->call("keyboard", {{"action", "key"}, {"window", address}, {"keys", keys}}, live([=, this](const Outcome &outcome) {
-                if (outcome.failed)
-                    return done(outcome);
-                if (verdict.search)
-                    m_searching << address;
-                else if (verdict.enter || keys.toLower().contains("tab") || keys.toLower().startsWith("esc"))
-                    m_searching.remove(address);
-                report(outcome.text, address, done);
-            }));
+            stepAside(address, [=, this] {
+                m_hands->call("keyboard", {{"action", "key"}, {"window", address}, {"keys", keys}}, live([=, this](const Outcome &outcome) {
+                    if (outcome.failed)
+                        return done(outcome);
+                    if (verdict.search)
+                        m_searching << address;
+                    else if (verdict.enter || keys.toLower().contains("tab") || keys.toLower().startsWith("esc"))
+                        m_searching.remove(address);
+                    report(outcome.text, address, done);
+                }));
+            });
         });
+    });
+}
+
+// Many apps ignore keys unless they are in front, and our own window is there after
+// a question. It gives way to a window beside it, but nobody else's work is interrupted.
+void Agent::stepAside(const QString &window, std::function<void()> then) {
+    windows([=, this](const QJsonArray &open, const QString &active) {
+        bool ours = false, shown = false;
+        for (const auto &value : open) {
+            const QJsonObject one = value.toObject();
+            if (one["address"].toString() == active)
+                ours = Safety::ours(one["class"].toString());
+            if (one["address"].toString() == window)
+                shown = one["visible"].toBool(true);
+        }
+        if (!ours || !shown)
+            return then();
+        m_hands->call("hypr", {{"action", "focus_window"}, {"target", window}}, live([=, this](const Outcome &) { QTimer::singleShot(settle ? 200 : 0, this, live(then)); }));
     });
 }
 
@@ -620,7 +654,20 @@ void Agent::point(const QJsonObject &input, bool scroll, Done done) {
                                 pointer["scroll_dy"] = input["down"].toInt(5);
                             else
                                 pointer["double"] = input["double"].toBool();
-                            m_hands->call("pointer", pointer, live(after));
+                            const auto send = [=, this] { m_hands->call("pointer", pointer, live(after)); };
+                            if (scroll || picture.image.isNull())
+                                return send();
+                            m_hands->call("screenshot", {{"window", picture.window}}, live([=, this](const Outcome &fresh) {
+                                const QPoint pixel(input["x"].toInt(), input["y"].toInt());
+                                // Something that never keeps still, such as a video, is clicked the second time.
+                                const bool again = m_moved && QLineF(*m_moved, spot).length() < 30;
+                                m_moved.reset();
+                                if (!again && Safety::changed(picture.image, QImage::fromData(QByteArray::fromBase64(fresh.image)), pixel)) {
+                                    m_moved = spot;
+                                    return after(bad("What is at that point changed since the picture was taken, so nothing was clicked. Use see again."));
+                                }
+                                send();
+                            }));
                         };
                         if (cover.isEmpty())
                             return click();
@@ -690,10 +737,11 @@ QJsonArray Agent::tools(bool phone) {
     const QJsonObject window = field("string", "The window's address, such as 0x55e0a4740170");
     const QJsonObject element = field("integer", "The control's number in the latest list");
     const QJsonObject commits = field("boolean", "True if this sends, posts, pays, orders, runs, deletes or can't be undone");
-    const QJsonObject purpose = field("string", "With commits: what it does and to whom, for the user to read after “To:”, such as: send this to Sam Lee");
+    const QJsonObject purpose = field("string", "What it does and to whom, for the user to read after “To:”, such as: send this to Sam Lee. Always give it with commits, and with every key except arrows, tab and escape");
     QJsonArray all{
         tool("open_app", "Open an installed app by name. If a window of it is already open, use that window instead.",
              {{"name", field("string", "The app's name, such as Calculator")},
+              {"another", field("boolean", "True to open a further window of an app that is already open")},
               {"behind", field("boolean", "True to open it out of the user's sight, when they only want the result")}},
              {"name"}),
         tool("open_url", "Open a web address in the user's browser.", {{"url", field("string", "The address")}}, {"url"}),
@@ -703,7 +751,7 @@ QJsonArray Agent::tools(bool phone) {
              {"window"}),
         tool("see", "Get a picture of a window, for apps that list no controls or when what matters isn't a control. Without a window, the whole screen.",
              {{"window", window}}, {}),
-        tool("press", "Press a control from the latest list.", {{"element", element}, {"commits", commits}, {"purpose", purpose}, {"double", field("boolean", "Press twice")}}, {"element"}),
+        tool("press", "Press a control from the latest list.", {{"element", element}, {"commits", commits}, {"purpose", purpose}}, {"element"}),
         tool("write", "Replace the whole contents of a text field from the latest list. Doesn't submit it.",
              {{"element", element}, {"text", field("string", "The full new contents")}}, {"element", "text"}),
         tool("type", "Type at the cursor in a window. Doesn't press Enter. A new line counts as Enter, so avoid them in chats.",

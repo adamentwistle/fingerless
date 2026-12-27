@@ -28,6 +28,7 @@ class Backend : public QObject {
     Q_PROPERTY(QStringList models READ models NOTIFY settingsChanged)
     Q_PROPERTY(bool hasKey READ hasKey NOTIFY settingsChanged)
     Q_PROPERTY(bool startsAtLogin READ startsAtLogin NOTIFY settingsChanged)
+    Q_PROPERTY(bool appsDescribe READ appsDescribe NOTIFY settingsChanged)
     Q_PROPERTY(QString phoneName READ phoneName NOTIFY phoneChanged)
     Q_PROPERTY(bool phoneMayUse READ phoneMayUse NOTIFY phoneChanged)
     Q_PROPERTY(QString phoneMessage READ phoneMessage NOTIFY phoneChanged)
@@ -53,6 +54,7 @@ public:
     QStringList models() const;
     bool hasKey() const { return !m_store.text("key_" + provider()).isEmpty(); }
     bool startsAtLogin() const;
+    bool appsDescribe() const { return m_store.text("appsDescribe") != "no"; }
     QString phoneName() const { return m_phone.paired() ? m_store.text("phoneName") : QString(); }
     bool phoneMayUse() const { return !m_store.text("phoneMayUse").isEmpty(); }
     QString phoneMessage() const { return m_phone.message(); }
@@ -73,6 +75,7 @@ public:
     // Empty when it was saved, otherwise what is wrong with it.
     Q_INVOKABLE QString connectTo(const QString &provider, const QString &server, const QString &key, const QString &model);
     Q_INVOKABLE void setStartsAtLogin(bool on);
+    Q_INVOKABLE void setAppsDescribe(bool on);
     Q_INVOKABLE void findPhones();
     Q_INVOKABLE void pair(const QString &name, const QString &address);
     Q_INVOKABLE void forgetPhone();

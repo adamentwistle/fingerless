@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QImage>
 #include <QString>
 
 // Decides what needs the user's OK. This runs in code, not in the prompt, so
@@ -26,5 +27,9 @@ struct Key {
     bool search = false;   // moves to a browser's address or find bar
 };
 Key key(const QString &combo, const QString &windowClass);
+
+// Whether two pictures of a window show something else around a point. Lists move
+// while an app loads, and a click must not land on what took the old one's place.
+bool changed(const QImage &before, const QImage &now, const QPoint &spot);
 
 } // namespace Safety

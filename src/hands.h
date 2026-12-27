@@ -39,6 +39,11 @@ public:
     void locked(std::function<void(bool)> done) override;
     static bool installed();
 
+    // Most apps only list their controls while the desktop's accessibility switch is
+    // on, and it is off again after every login. Without it there are only pictures.
+    void setAppsDescribe(bool on);
+    void askAppsToDescribe(bool on);
+
 private:
     void start();
     void read();
@@ -49,4 +54,5 @@ private:
     QProcess m_process;
     QHash<int, Done> m_waiting;
     int m_lastId = 0;
+    bool m_appsDescribe = true;
 };

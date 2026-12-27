@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QDateTime>
+#include <QImage>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QObject>
@@ -53,6 +54,7 @@ public:
     std::function<void(const QString &, Done)> phone;
     // Milliseconds an app gets to react before it is read again.
     int settle = 500;
+    bool appsDescribe = true; // whether apps it opens are asked to list their controls
 
 signals:
     void changed();
@@ -67,6 +69,7 @@ private:
         QString window;
         QRectF area;
         double scale = 1;
+        QImage image;
     };
 
     // Wraps a callback so it does nothing once the command has ended.
@@ -87,6 +90,7 @@ private:
     void withWindow(const QString &address, Done failed, std::function<void(const QJsonObject &)> then);
     void read(const QString &window, const QString &name, int offset, bool words, Done done);
     void report(const QString &note, const QString &window, Done done);
+    void stepAside(const QString &window, std::function<void()> then);
     void typedText(const QString &window, std::function<void(const QString &)> then);
     void approve(const QJsonObject &window, const QString &what, const QString &why, bool needed, Done failed, std::function<void()> then);
 
@@ -121,6 +125,7 @@ private:
     QVector<Element> m_elements;
     qsizetype m_numbered = 0; // how many were listed before these
     std::optional<Picture> m_picture;
+    std::optional<QPointF> m_moved; // where a click was held back because the picture had changed
     QHash<QString, QString> m_typed; // what was typed into a window and not yet sent
     QSet<QString> m_searching;       // windows whose search or address field has the keyboard
 };

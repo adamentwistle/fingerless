@@ -41,6 +41,13 @@ bool Hypruse::installed() { return !QStandardPaths::findExecutable("hypruse").is
 void Hypruse::start() {
     if (m_process.state() != QProcess::NotRunning)
         return;
+    if (m_appsDescribe) {
+        askAppsToDescribe(true);
+        // Slack and other apps built on Chromium only look when they start, so those opened from here are told then.
+        auto environment = m_process.processEnvironment();
+        environment.insert("HYPRUSE_LAUNCH_A11Y", "1");
+        m_process.setProcessEnvironment(environment);
+    }
     m_process.start(m_program, QStringList());
     send({{"jsonrpc", "2.0"},
           {"id", ++m_lastId},
@@ -49,6 +56,17 @@ void Hypruse::start() {
                                  {"capabilities", QJsonObject()},
                                  {"clientInfo", QJsonObject{{"name", "fingerless"}, {"version", QCoreApplication::applicationVersion()}}}}}});
     send({{"jsonrpc", "2.0"}, {"method", "notifications/initialized"}});
+}
+
+void Hypruse::setAppsDescribe(bool on) { m_appsDescribe = on; }
+
+void Hypruse::askAppsToDescribe(bool on) {
+    QProcess switcher;
+    switcher.setProgram(m_program);
+    switcher.setArguments({"a11y", on ? "on" : "off"});
+    switcher.setStandardOutputFile(QProcess::nullDevice());
+    switcher.setStandardErrorFile(QProcess::nullDevice());
+    switcher.startDetached();
 }
 
 void Hypruse::send(const QJsonObject &message) {
