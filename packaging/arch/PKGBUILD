@@ -12,7 +12,7 @@ makedepends=('cmake' 'gcc' 'make')
 optdepends=('tailscale: pairing with Thumbless on a phone'
             'superwhisper-bin: speaking commands')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('SKIP')
+sha256sums=('b4075897300c93a12cf2dbff277227cfe1fd3a02772bdd95ea8f360cbbcd1803')
 
 build() {
   cd "$pkgname-$pkgver"
