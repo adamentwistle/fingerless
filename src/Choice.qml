@@ -7,6 +7,7 @@ import QtQuick.Controls.Material
 Button {
     id: choice
     property bool main: false
+    property string keys: "" // the shortcut that does the same
     flat: true
     padding: 0
     leftPadding: 16
@@ -23,13 +24,29 @@ Button {
         border.width: choice.visualFocus ? 2 : 0
         border.color: theme.foreground
     }
-    contentItem: Label {
-        text: choice.text
-        font: choice.font
-        color: choice.main ? theme.accentForeground : theme.foreground
+    contentItem: Item {
+        implicitWidth: words.implicitWidth + (hint.visible ? hint.implicitWidth + 8 : 0)
+        implicitHeight: words.implicitHeight
         opacity: choice.enabled ? 1 : 0.5
-        horizontalAlignment: Text.AlignHCenter
-        verticalAlignment: Text.AlignVCenter
-        elide: Text.ElideRight
+        Row {
+            anchors.centerIn: parent
+            spacing: 8
+            Label {
+                id: words
+                width: Math.min(implicitWidth, choice.availableWidth - (hint.visible ? hint.implicitWidth + 8 : 0))
+                text: choice.text
+                font: choice.font
+                color: choice.main ? theme.accentForeground : theme.foreground
+                elide: Text.ElideRight
+            }
+            Label {
+                id: hint
+                visible: choice.keys !== ""
+                anchors.baseline: words.baseline
+                text: choice.keys
+                font.pixelSize: 11
+                color: Qt.alpha(words.color, 0.6)
+            }
+        }
     }
 }

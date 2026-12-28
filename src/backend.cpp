@@ -65,7 +65,7 @@ QVariantList Backend::log() const {
     QVariantList all;
     for (const auto &exchange : m_agent.log())
         all << QVariantMap{{"command", exchange.command}, {"answer", exchange.answer}, {"fromPhone", exchange.fromPhone},
-                           {"step", exchange.steps.isEmpty() ? tr("Starting") : exchange.steps.last()}, {"steps", int(exchange.steps.size())},
+                           {"step", exchange.steps.isEmpty() ? tr("Starting") : exchange.steps.last()}, {"steps", exchange.steps}, {"began", exchange.began},
                            {"seconds", exchange.seconds}};
     return all;
 }
@@ -74,7 +74,8 @@ QVariantMap Backend::question() const {
     const auto &question = m_agent.question();
     if (!question)
         return {};
-    return {{"id", question->id}, {"title", question->title}, {"detail", question->detail}, {"yes", question->yes}};
+    return {{"id", question->id}, {"title", question->title}, {"detail", question->detail}, {"yes", question->yes},
+            {"where", question->where}, {"why", question->why}, {"words", question->words}};
 }
 
 void Backend::say(const QString &notice) {
@@ -109,6 +110,8 @@ bool Backend::run(const QString &command) {
 }
 
 void Backend::expect() {
+    if (m_real)
+        m_voice.lookForMicrophone();
     if (missing().isEmpty())
         m_hands->getReady();
 }

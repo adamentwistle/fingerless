@@ -32,6 +32,8 @@ public:
     struct Question {
         int id = 0;
         QString title, detail, yes;
+        // The parts of a detail about a window: which one, what the model says it is for, and the text there.
+        QString where, why, words;
     };
 
     Agent(Hands *hands, Brain *brain, QObject *parent = nullptr);
@@ -47,7 +49,8 @@ public:
     void startFresh();
     // False when that question has gone.
     bool answer(int id, bool yes);
-    void ask(const QString &title, const QString &detail, const QString &yes, std::function<void(bool)> then);
+    void ask(const QString &title, const QString &detail, const QString &yes, std::function<void(bool)> then) { ask(Question{0, title, detail, yes, {}, {}, {}}, std::move(then)); }
+    void ask(Question question, std::function<void(bool)> then);
     // Drops a question someone answered elsewhere.
     void withdraw();
     void show(const QString &step);

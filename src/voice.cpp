@@ -1,6 +1,7 @@
 #include "voice.h"
 
 #include <QFile>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QStandardPaths>
@@ -37,6 +38,42 @@ Voice::~Voice() {
 
 bool Voice::installed() {
     return !QStandardPaths::findExecutable("superwhisper").isEmpty() && !QStandardPaths::findExecutable("pw-record").isEmpty();
+}
+
+// What "pactl -f json list sources" says. Listening in on a speaker isn't a microphone, and
+// neither is an empty socket.
+bool Voice::microphoneIn(const QByteArray &sources) {
+    const auto json = QJsonDocument::fromJson(sources);
+    if (!json.isArray())
+        return true;
+    for (const auto &value : json.array()) {
+        const QJsonObject source = value.toObject();
+        if (source["name"].toString().endsWith(".monitor") || source["properties"].toObject()["device.class"] == "monitor")
+            continue;
+        const QJsonArray ports = source["ports"].toArray();
+        bool usable = ports.isEmpty();
+        for (const auto &port : ports)
+            usable = usable || port.toObject()["availability"] != "not available";
+        if (usable)
+            return true;
+    }
+    return false;
+}
+
+void Voice::lookForMicrophone() {
+    if (!installed())
+        return;
+    auto *ask = new QProcess(this);
+    connect(ask, &QProcess::errorOccurred, ask, &QObject::deleteLater);
+    connect(ask, &QProcess::finished, this, [this, ask] {
+        ask->deleteLater();
+        const bool found = microphoneIn(ask->readAllStandardOutput());
+        if (found == m_microphone)
+            return;
+        m_microphone = found;
+        emit changed();
+    });
+    ask->start("pactl", {"-f", "json", "list", "sources"});
 }
 
 void Voice::set(State state) {

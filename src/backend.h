@@ -20,7 +20,7 @@ class Backend : public QObject {
     Q_PROPERTY(bool busy READ busy NOTIFY logChanged)
     Q_PROPERTY(bool listening READ listening NOTIFY voiceChanged)
     Q_PROPERTY(bool hearing READ hearing NOTIFY voiceChanged)
-    Q_PROPERTY(bool canListen READ canListen CONSTANT)
+    Q_PROPERTY(bool canListen READ canListen NOTIFY voiceChanged)
     Q_PROPERTY(QString notice READ notice NOTIFY noticeChanged)
     Q_PROPERTY(QString missing READ missing NOTIFY settingsChanged)
     Q_PROPERTY(QString provider READ provider NOTIFY settingsChanged)
@@ -47,7 +47,7 @@ public:
     bool busy() const { return m_agent.busy(); }
     bool listening() const { return m_voice.state() == Voice::Listening; }
     bool hearing() const { return m_voice.state() == Voice::Hearing; }
-    bool canListen() const { return Voice::installed(); }
+    bool canListen() const { return m_voice.microphone() && Voice::installed(); }
     QString notice() const { return m_notice; }
     QString missing() const;
     QString provider() const;

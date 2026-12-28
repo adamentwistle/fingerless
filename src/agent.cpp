@@ -293,10 +293,11 @@ void Agent::show(const QString &step) {
 
 // ---- Questions ----
 
-void Agent::ask(const QString &title, const QString &detail, const QString &yes, std::function<void(bool)> then) {
-    m_question = Question{++m_lastQuestion, title, detail, yes};
+void Agent::ask(Question question, std::function<void(bool)> then) {
+    question.id = ++m_lastQuestion;
+    m_question = question;
     m_answered = live(then);
-    qCDebug(steps).noquote() << "QUESTION" << title << detail;
+    qCDebug(steps).noquote() << "QUESTION" << question.title << question.detail;
     emit changed();
     // Someone who asked from their phone and walked off shouldn't leave a button waiting here.
     if (m_log.last().fromPhone)
@@ -329,8 +330,14 @@ void Agent::approve(const QJsonObject &window, const QString &what, const QStrin
     const QString address = window["address"].toString();
     typedText(address, [=, this](const QString &typed) {
         // The title and the text are facts. The model's own account of it is marked as such.
-        const QString detail = tr("In %1").arg(named(window)) + (why.isEmpty() ? QString() : "\n" + tr("To: %1").arg(shorten(why.simplified(), 160))) + (typed.isEmpty() ? QString() : "\n\n" + shorten(typed, 700));
-        ask(what, detail, tr("Allow"), [=, this](bool yes) {
+        Question question;
+        question.title = what;
+        question.yes = tr("Allow");
+        question.where = tr("In %1").arg(named(window));
+        question.why = why.isEmpty() ? QString() : tr("To: %1").arg(shorten(why.simplified(), 160));
+        question.words = shorten(typed, 700);
+        question.detail = question.where + (question.why.isEmpty() ? QString() : "\n" + question.why) + (typed.isEmpty() ? QString() : "\n\n" + question.words);
+        ask(question, [=, this](bool yes) {
             if (!yes)
                 return failed(bad("The user said no. Stop here and ask what they would like instead."));
             typedText(address, [=, this](const QString &now) {
@@ -945,7 +952,7 @@ QJsonArray Agent::tools(bool phone) {
     const QJsonObject window = field("string", "The window's address, such as 0x55e0a4740170");
     const QJsonObject element = field("integer", "The control's number in the latest list");
     const QJsonObject commits = field("boolean", "True if this sends, posts, pays, orders, runs, deletes or can't be undone");
-    const QJsonObject purpose = field("string", "What it does and to whom, for the user to read after “To:”, such as: send this to Sam Lee. Always give it with commits, and with every key except arrows, tab and escape");
+    const QJsonObject purpose = field("string", "What it does and to whom, for the user to read after “To:”, such as: send this to Sam Lee. They are shown the text itself, so don't repeat it. Always give it with commits, and with every key except arrows, tab and escape");
     const QJsonObject finish = field("string", "If this is the last thing the command needs, what to tell the user once it has worked, such as: The calculator is open. It ends the command, which saves the user a wait. Leave it out if anything else is left to do, or if the answer depends on what comes back");
     QJsonArray all{
         tool("open_app", "Open an installed app by name. If a window of it is already open, use that window instead.",

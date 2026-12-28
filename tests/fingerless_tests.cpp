@@ -359,6 +359,17 @@ private slots:
         QVERIFY(!half.complete());
     }
 
+    void knowsAnEmptySocketFromAMicrophone() {
+        const QByteArray monitor = R"({"name":"out.monitor","properties":{"device.class":"monitor"},"ports":[]})";
+        const auto jack = [](const char *state) { return QByteArray(R"({"name":"mic","properties":{},"ports":[{"availability":")") + state + "\"}]}"; };
+        QVERIFY(!Voice::microphoneIn("[]"));
+        QVERIFY(!Voice::microphoneIn("[" + monitor + "]"));
+        QVERIFY(!Voice::microphoneIn("[" + monitor + "," + jack("not available") + "]"));
+        QVERIFY(Voice::microphoneIn("[" + jack("not available") + "," + jack("available") + "]"));
+        QVERIFY(Voice::microphoneIn("[" + jack("availability unknown") + "]"));
+        QVERIFY(Voice::microphoneIn("")); // No telling, so it is offered.
+    }
+
     // ---- What needs a yes ----
 
     void labelsThatCommit() {
@@ -1235,6 +1246,16 @@ private slots:
         QTRY_VERIFY(!backend.busy());
         QCOMPARE(hands.tools(), QStringList{"click_ui"});
         QTRY_VERIFY(!card->isVisible());
+
+        // Up brings the last command back, and Down what was being written.
+        auto *line = item(window->contentItem(), "command");
+        QTest::keyClick(window, 'x');
+        QTest::keyClick(window, Qt::Key_Up);
+        QCOMPARE(line->property("text").toString(), QString("go"));
+        QTest::keyClick(window, Qt::Key_Up);
+        QCOMPARE(line->property("text").toString(), QString("go"));
+        QTest::keyClick(window, Qt::Key_Down);
+        QCOMPARE(line->property("text").toString(), QString("x"));
 
         auto *help = window->findChild<QObject *>("help");
         QTest::keyClick(window, Qt::Key_F1);
