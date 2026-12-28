@@ -177,7 +177,7 @@ void Agent::think() {
     }
     QElapsedTimer asked;
     asked.start();
-    m_brain->next(system(), tools(bool(phone) && !m_log.last().fromPhone, bool(direct)), m_messages, live([this, asked](const Reply &reply) {
+    m_brain->next(system(), tools(bool(phone) && !m_log.last().fromPhone, bool(direct), bool(page)), m_messages, live([this, asked](const Reply &reply) {
         qCDebug(steps) << "TURN" << asked.elapsed() << "ms, read" << reply.usage["input_tokens"].toInt() << "new and"
                        << reply.usage["cache_read_input_tokens"].toInt() << "known, wrote" << reply.usage["output_tokens"].toInt();
         if (!reply.problem.isEmpty()) {
@@ -440,7 +440,8 @@ void Agent::read(const QString &window, const QString &name, int offset, bool wo
 void Agent::list(const QString &window, const QString &name, bool whole, bool words, const Outcome &outcome, Done done) {
     forgetElements();
     const auto json = QJsonDocument::fromJson(outcome.text.toUtf8());
-    if (json.isArray() && json.array().isEmpty() && !name.isEmpty())
+    const bool any = json.isArray() && !json.array().isEmpty() && json.array().first().toObject().contains("role");
+    if (!any && !outcome.failed && !name.isEmpty())
         return done(good("Nothing listed there has “" + name + "” in its name. " + (words ? "Try without a name." : "Try with words, or without a name.")));
     // A picture is what the model would ask for next.
     if (whole && (outcome.failed || !json.isArray() || json.array().isEmpty()))
@@ -569,6 +570,11 @@ void Agent::perform(const QString &tool, const QJsonObject &input, Done done) {
         QTimer::singleShot(qBound(1, input["seconds"].toInt(2), 20) * 1000, this, live([=, this] { report("Waited.", address, done); }));
         return;
     }
+    if (tool == "read_page" && page) {
+        const QUrl url(input["url"].toString().trimmed(), QUrl::StrictMode);
+        show(tr("Reading %1").arg(url.host()));
+        return page(url, live(done));
+    }
     if (tool == "control" && direct) {
         show(input["what"] == "volume" ? tr("Changing the volume") : tr("Controlling playback"));
         return direct(input["what"].toString(), input["value"].toString(), live(done));
@@ -643,9 +649,40 @@ void Agent::openUrl(const QJsonObject &input, Done done) {
     if (!url.isValid() || url.host().isEmpty() || (url.scheme() != "https" && url.scheme() != "http"))
         return done(bad("Only http and https addresses can be opened."));
     show(tr("Opening %1").arg(url.host()));
-    if (!QProcess::startDetached("xdg-open", {url.toString(QUrl::FullyEncoded)}))
-        return done(bad("xdg-open couldn't be started."));
-    QTimer::singleShot(1500, this, live([=, this] { report("Opened in the browser. Find its window below.", {}, done); }));
+    windows([=, this](const QJsonArray &open, const QString &) {
+        QHash<QString, QString> before;
+        for (const auto &window : open)
+            before[window.toObject()["address"].toString()] = window.toObject()["title"].toString();
+        if (!QProcess::startDetached("xdg-open", {url.toString(QUrl::FullyEncoded)}))
+            return done(bad("xdg-open couldn't be started."));
+        findPage(before, 0, [=, this](const QString &window) {
+            report(window.isEmpty() ? "Opened in the browser. Find its window below." : "Opened in the browser, in " + window + ".", window, done);
+        });
+    });
+}
+
+// The browser window that took an address: a new one, or the one whose title changed. Empty if none did in time.
+void Agent::findPage(const QHash<QString, QString> &before, int waited, std::function<void(const QString &)> then) {
+    constexpr int kLook = 200;
+    QTimer::singleShot(kLook, this, live([=, this] {
+        windows([=, this](const QJsonArray &open, const QString &) {
+            QString found;
+            bool loading = false;
+            for (const auto &value : open) {
+                const QJsonObject window = value.toObject();
+                const QString address = window["address"].toString(), title = window["title"].toString();
+                if (!Safety::browser(window["class"].toString()) || before.value(address, "\n") == title)
+                    continue;
+                found = address;
+                // Until the page says what it is called, the browser shows its address.
+                static const QRegularExpression placeholder("^(new tab|untitled|about:blank|https?://\\S+|[\\w-]+(\\.[\\w-]+)+(/\\S*)?)( [-–—] .*)?$", QRegularExpression::CaseInsensitiveOption);
+                loading = title.isEmpty() || placeholder.match(title).hasMatch();
+            }
+            if ((!found.isEmpty() && !loading) || waited >= (found.isEmpty() ? 2500 : 5000) || settle == 0)
+                return then(found);
+            findPage(before, waited + kLook, then);
+        });
+    }));
 }
 
 void Agent::see(const QJsonObject &input, Done done) {
@@ -859,7 +896,7 @@ void Agent::point(const QJsonObject &input, bool scroll, Done done) {
             m_hands->call("hypr", {{"action", "focus_window"}, {"target", picture.window}}, live([=, this](const Outcome &focused) {
                 if (focused.failed)
                     return after(focused);
-                m_hands->raise(picture.window, live([=, this] { QTimer::singleShot(settle ? 250 : 0, this, live([=, this] {
+                m_hands->raise(picture.window, live([=, this](bool raised) { QTimer::singleShot(settle ? 250 : 0, this, live([=, this] {
                     windows([=, this](const QJsonArray &open, const QString &) {
                         QJsonObject cover;
                         for (const auto &value : open) {
@@ -875,6 +912,9 @@ void Agent::point(const QJsonObject &input, bool scroll, Done done) {
                                 pointer["scroll_dy"] = input["down"].toInt(5);
                             else
                                 pointer["double"] = input["double"].toBool();
+                            // It can't tell which of two floating windows is on top, but this one was just put there.
+                            if (raised)
+                                pointer["background"] = false;
                             const auto send = [=, this] { m_hands->call("pointer", pointer, live(after)); };
                             if (scroll || picture.image.isNull())
                                 return send();
@@ -958,7 +998,7 @@ void Agent::window(const QJsonObject &input, Done done) {
 
 // ---- What the model is told ----
 
-QJsonArray Agent::tools(bool phone, bool direct) {
+QJsonArray Agent::tools(bool phone, bool direct, bool page) {
     const QJsonObject window = field("string", "The window's address, such as 0x55e0a4740170");
     const QJsonObject element = field("integer", "The control's number in the latest list");
     const QJsonObject commits = field("boolean", "True if this sends, posts, pays, orders, runs, deletes or can't be undone");
@@ -1006,6 +1046,9 @@ QJsonArray Agent::tools(bool phone, bool direct) {
              {"window", "action"}),
         tool("wait", "Wait for something to load, then see what is open.", {{"seconds", field("integer", "1 to 20")}, {"window", window}}, {"seconds"}),
     };
+    if (page)
+        all << tool("read_page", "Read a public web page's words without opening it. Much the quickest way to look something up. It isn't signed in to anything. If the user wants to see the page, use open_url.",
+                    {{"url", field("string", "The full https address")}}, {"url"});
     if (direct)
         all << tool("control", "Change the volume, or control whatever is playing, without opening anything. It says how it went, so there is no need to check.",
                     {{"what", QJsonObject{{"type", "string"}, {"enum", QJsonArray{"volume", "media"}}}},
@@ -1023,7 +1066,7 @@ QJsonArray Agent::tools(bool phone, bool direct) {
 QString Agent::system() {
     return R"(You operate the user's own Linux computer for them. They gave a command by voice or text; carry it out with the tools, then finish with one or two short sentences.
 
-Windows have addresses. After the last action in a turn you are told what is open and what its window now lists, or shown a picture if it lists nothing, so there is no need to read or see it again. Prefer read_window, press and write: they work behind whatever the user is doing. Use see and click_at only for apps that list no controls. If something is already open, use it rather than opening it again. When the user asked to open or show something, finish with it in front of them.
+Windows have addresses. After the last action in a turn you are told what is open and what its window now lists, or shown a picture if it lists nothing, so there is no need to read or see it again. A list leaves out what is scrolled out of sight: to find something further down, use read_window with its name. Prefer read_window, press and write: they work behind whatever the user is doing. Use see and click_at only for apps that list no controls. If something is already open, use it rather than opening it again. To find a fact out, read_page on a page likely to have it, without opening anything. When the user asked to open or show something, finish with it in front of them.
 
 Speech recognition makes mistakes, especially with names. If a name is close to only one real match, use it. If several could be meant, stop and ask which one. Before sending a message, check the open chat belongs to the right person.
 

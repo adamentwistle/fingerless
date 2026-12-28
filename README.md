@@ -171,11 +171,14 @@ which is slower and less certain. Before it clicks on a picture, it checks that 
 If your command names an open window or points at one ("this page", "the open chat"), it reads that window straight away to save
 time. It doesn't read the others.
 
+To look something up, it reads the public web page itself, without opening your browser. That request has no cookies or sign-ins
+in it, and it refuses any address on your own computer or network. Ask it to *show* you a page to have it opened.
+
 ## Privacy and safety
 
 | | |
 |---|---|
-| **What leaves your computer** | While a command runs, the names of your open windows, and the text and pictures of those it works in, go to the AI provider you chose, and through OpenRouter also to the maker of the model. |
+| **What leaves your computer** | While a command runs, the names of your open windows, and the text and pictures of those it works in, go to the AI provider you chose, and through OpenRouter also to the maker of the model. When it looks something up, the website sees an ordinary visit from your address. |
 | **Your voice** | Goes through [Superwhisper](https://superwhisper.com), which comes with Omarchy. Unless you picked an offline model there, the recording goes to its service. Each spoken command stays in its history. |
 | **Your phone** | The connection goes over Tailscale and nowhere else, and only the paired phone's key is accepted. |
 | **Passwords** | It refuses to type into password fields. |

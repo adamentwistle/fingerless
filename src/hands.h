@@ -30,7 +30,7 @@ public:
     // The addresses of the open windows, the last one used first.
     virtual void recent(std::function<void(const QStringList &)> done) { done({}); }
     // Puts a floating window above the others, which focusing it doesn't.
-    virtual void raise(const QString &, std::function<void()> then) { then(); }
+    virtual void raise(const QString &, std::function<void(bool worked)> then) { then(true); }
     // Called when a command is likely, so the first one doesn't wait for anything to start.
     virtual void getReady() {}
 };
@@ -46,7 +46,7 @@ public:
     void call(const QString &tool, const QJsonObject &arguments, Done done) override;
     void locked(std::function<void(bool)> done) override;
     void recent(std::function<void(const QStringList &)> done) override;
-    void raise(const QString &window, std::function<void()> then) override;
+    void raise(const QString &window, std::function<void(bool)> then) override;
     void getReady() override;
     static bool installed();
 

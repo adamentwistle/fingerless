@@ -7,6 +7,7 @@
 #include <QObject>
 #include <QRect>
 #include <QSet>
+#include <QUrl>
 #include <QVector>
 #include <functional>
 #include <optional>
@@ -59,6 +60,8 @@ public:
     std::function<void(const QString &, Done)> phone;
     // Changes something about the desktop itself, such as the volume. Unset where there is no real one.
     std::function<void(const QString &, const QString &, Done)> direct;
+    // Reads a public web page without the browser. Unset in tests.
+    std::function<void(const QUrl &, Done)> page;
     // Milliseconds an app gets to react before it is read again.
     int settle = 500;
     bool appsDescribe = true; // whether apps it opens are asked to list their controls
@@ -118,7 +121,8 @@ private:
     void point(const QJsonObject &input, bool scroll, Done done);
     void window(const QJsonObject &input, Done done);
 
-    static QJsonArray tools(bool phone, bool direct);
+    static QJsonArray tools(bool phone, bool direct, bool page);
+    void findPage(const QHash<QString, QString> &before, int waited, std::function<void(const QString &)> then);
     static QString system();
     static QString describe(const QJsonArray &windows, const QString &active);
     void forgetElements();

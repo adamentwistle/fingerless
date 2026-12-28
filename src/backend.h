@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QNetworkAccessManager>
 #include <QObject>
 #include <QTimer>
 #include <QVariantList>
@@ -111,6 +112,7 @@ private:
     Hands *m_hands;
     Brain *m_brain;
     Claude *m_claude = nullptr;
+    QNetworkAccessManager m_pages; // apart from the AI connection, so neither ever sees the other's
     Agent m_agent;
     Phone m_phone;
     Server m_server;

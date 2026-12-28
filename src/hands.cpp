@@ -166,11 +166,11 @@ void Hypruse::recent(std::function<void(const QStringList &)> done) {
     });
 }
 
-void Hypruse::raise(const QString &window, std::function<void()> then) {
+void Hypruse::raise(const QString &window, std::function<void(bool)> then) {
     hyprctl({"dispatch", "hl.dsp.window.alter_zorder({ mode = 'top', window = 'address:" + window + "' })"}, [this, window, then](const QByteArray &reply) {
         if (reply.trimmed() == "ok")
-            return then();
+            return then(true);
         // How Hyprland was told before its configuration moved to Lua.
-        hyprctl({"dispatch", "alterzorder", "top,address:" + window}, [then](const QByteArray &) { then(); });
+        hyprctl({"dispatch", "alterzorder", "top,address:" + window}, [then](const QByteArray &old) { then(old.trimmed() == "ok"); });
     });
 }

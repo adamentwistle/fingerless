@@ -19,6 +19,7 @@
 #include "apps.h"
 #include "backend.h"
 #include "direct.h"
+#include "page.h"
 #include "safety.h"
 #include "tailnet.h"
 #include "theme.h"
@@ -358,6 +359,28 @@ private slots:
         Pieces half;
         half.add(all.left(all.size() / 2));
         QVERIFY(!half.complete());
+    }
+
+    void onlyReadsTheOpenInternet() {
+        for (const char *inside : {"127.0.0.1", "10.1.2.3", "192.168.1.1", "172.16.0.1", "169.254.169.254", "100.100.100.100", "0.0.0.0", "::1", "fe80::1", "fd7a:115c:a1e0::1",
+                                   "::ffff:127.0.0.1", "::ffff:192.168.1.1", "224.0.0.1", "255.255.255.255", "2002:7f00:1::", "64:ff9b::7f00:1"})
+            QVERIFY2(!Page::open(QHostAddress(QString(inside))), inside);
+        for (const char *outside : {"93.184.215.14", "8.8.8.8", "2606:4700::6810:84e5"})
+            QVERIFY2(Page::open(QHostAddress(QString(outside))), outside);
+        for (const char *address : {"http://example.com", "https://user:pass@example.com", "https://example.com:8443/", "file:///etc/passwd", "https://127.0.0.1/", "https://localhost/"}) {
+            QNetworkAccessManager network;
+            Outcome told;
+            bool ended = false;
+            Page::read(this, &network, QUrl(address), [&](const Outcome &outcome) { told = outcome; ended = true; });
+            QTRY_VERIFY2(ended, address);
+            QVERIFY2(told.failed, address);
+        }
+    }
+
+    void readsThePartOfAPagePeopleRead() {
+        const QString page = "<html><head><title>No</title><style>p{color:red}</style></head><body><nav><a>Menu</a></nav><script>var a='<p>x</p>';</script>"
+                             "<h1>Ben&nbsp;Nevis</h1><p>It is <b>1,345</b>\n metres &amp; Scottish.</p><table><tr><td>Height</td><td>1,345 m</td></tr></table><!-- hidden --></body></html>";
+        QCOMPARE(Page::words(page), QString("Ben Nevis\nIt is 1,345 metres & Scottish.\nHeight | 1,345 m |"));
     }
 
     void volumeTakesPlainWords() {
