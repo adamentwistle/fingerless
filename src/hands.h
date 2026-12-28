@@ -13,6 +13,7 @@ struct Outcome {
     QByteArray image; // base64
     QString imageType;
     bool failed = false;
+    bool sure = false; // whether it is known to have done just what was asked
 };
 using Done = std::function<void(const Outcome &)>;
 

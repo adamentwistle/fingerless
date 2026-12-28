@@ -90,6 +90,7 @@ private:
     void execute(const QJsonArray &calls, int index, QJsonArray results);
     void perform(const QString &tool, const QJsonObject &input, Done done);
     void finish(const QString &answer);
+    bool finishAhead(const QJsonObject &call, const Outcome &outcome, const QJsonArray &results);
 
     void windows(std::function<void(const QJsonArray &, const QString &)> then);
     void withWindow(const QString &address, Done failed, std::function<void(const QJsonObject &)> then);

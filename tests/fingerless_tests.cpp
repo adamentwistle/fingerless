@@ -463,6 +463,27 @@ private slots:
         QVERIFY(pictured(desk));
     }
 
+    void endsWithTheWordsGivenInAdvance() {
+        const QJsonObject show{{"window", "0xslack"}, {"action", "show"}, {"finish", "Slack is in front of you."}};
+        Desk desk;
+        desk.brain.steps = {{"window", show}};
+        desk.agent.start("show me the chat");
+        QTRY_COMPARE(desk.answer(), QString("Slack is in front of you."));
+
+        // Only when everything before it worked as well.
+        Desk half;
+        half.brain.together = true;
+        half.brain.steps = {{"press", {{"element", 9}}}, {"window", show}};
+        half.agent.start("go");
+        QTRY_COMPARE(half.answer(), QString("All done."));
+
+        // And never for something that can't tell whether it worked.
+        Desk typed;
+        typed.brain.steps = {{"type", {{"window", "0xslack"}, {"text", "hi"}, {"finish", "Sent."}}}};
+        typed.agent.start("go");
+        QTRY_COMPARE(typed.answer(), QString("All done."));
+    }
+
     void fillsInAndSendsInOneTurn() {
         Desk desk;
         desk.hands.controls = {control("text entry", "Message Sam", 10, 500, "Running late"), control("push button", "Send", 700, 500)};

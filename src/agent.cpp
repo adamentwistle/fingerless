@@ -233,9 +233,24 @@ void Agent::execute(const QJsonArray &calls, int index, QJsonArray results) {
                                            {"content", QJsonArray{text("Not done: an earlier action in this turn failed.")}}};
                 index = calls.size() - 1;
             }
+            if (index + 1 == calls.size() && finishAhead(call, outcome, results))
+                return;
             execute(calls, index + 1, results);
         }));
     }));
+}
+
+// The model may say in advance what to tell the user if this works, so nobody waits for it to say so afterwards.
+bool Agent::finishAhead(const QJsonObject &call, const Outcome &outcome, const QJsonArray &results) {
+    const QString words = call["input"].toObject()["finish"].toString().trimmed();
+    if (words.isEmpty() || !outcome.sure || outcome.failed)
+        return false;
+    for (const auto &result : results)
+        if (result.toObject()["is_error"].toBool())
+            return false;
+    m_messages << QJsonObject{{"role", "user"}, {"content", results}};
+    finish(words);
+    return true;
 }
 
 void Agent::finish(const QString &answer) {
@@ -572,7 +587,12 @@ void Agent::openApp(const QJsonObject &input, Done done) {
         m_hands->call("launch", launch, live([=, this](const Outcome &outcome) {
             if (outcome.failed)
                 return done(outcome);
-            report(outcome.text, QJsonDocument::fromJson(outcome.text.toUtf8()).object()["address"].toString(), done);
+            const QString address = QJsonDocument::fromJson(outcome.text.toUtf8()).object()["address"].toString();
+            report(outcome.text, address, [done, sure = !address.isEmpty()](const Outcome &seen) {
+                Outcome all = seen;
+                all.sure = sure;
+                done(all);
+            });
         }));
     };
     windows([=, this](const QJsonArray &now, const QString &active) {
@@ -909,7 +929,11 @@ void Agent::window(const QJsonObject &input, Done done) {
             m_hands->call("hypr", arguments, live([=, this](const Outcome &outcome) {
                 if (outcome.failed)
                     return done(outcome);
-                report(outcome.text, {}, done);
+                report(outcome.text, {}, [done](const Outcome &seen) {
+                    Outcome all = seen;
+                    all.sure = true;
+                    done(all);
+                });
             }));
         });
     });
@@ -922,11 +946,13 @@ QJsonArray Agent::tools(bool phone) {
     const QJsonObject element = field("integer", "The control's number in the latest list");
     const QJsonObject commits = field("boolean", "True if this sends, posts, pays, orders, runs, deletes or can't be undone");
     const QJsonObject purpose = field("string", "What it does and to whom, for the user to read after “To:”, such as: send this to Sam Lee. Always give it with commits, and with every key except arrows, tab and escape");
+    const QJsonObject finish = field("string", "If this is the last thing the command needs, what to tell the user once it has worked, such as: The calculator is open. It ends the command, which saves the user a wait. Leave it out if anything else is left to do, or if the answer depends on what comes back");
     QJsonArray all{
         tool("open_app", "Open an installed app by name. If a window of it is already open, use that window instead.",
              {{"name", field("string", "The app's name, such as Calculator")},
               {"another", field("boolean", "True to open a further window of an app that is already open")},
-              {"behind", field("boolean", "True to open it out of the user's sight, when they only want the result")}},
+              {"behind", field("boolean", "True to open it out of the user's sight, when they only want the result")},
+              {"finish", finish}},
              {"name"}),
         tool("open_url", "Open a web address in the user's browser.", {{"url", field("string", "The address")}}, {"url"}),
         tool("read_window", "List a window's controls, with numbers for press and write. Quicker and surer than a picture.",
@@ -958,7 +984,8 @@ QJsonArray Agent::tools(bool phone) {
         tool("window", "Arrange windows. show brings one in front of the user.",
              {{"window", window},
               {"action", QJsonObject{{"type", "string"}, {"enum", QJsonArray{"show", "close", "move", "fullscreen", "maximize", "float"}}}},
-              {"workspace", field("string", "Only for move: the workspace's number")}},
+              {"workspace", field("string", "Only for move: the workspace's number")},
+              {"finish", finish}},
              {"window", "action"}),
         tool("wait", "Wait for something to load, then see what is open.", {{"seconds", field("integer", "1 to 20")}, {"window", window}}, {"seconds"}),
     };
