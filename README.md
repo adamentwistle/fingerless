@@ -69,7 +69,8 @@ integration.
 
 - **Type or talk.** You don't need a microphone. With one, press Ctrl+M and speak.
 - **Out of your way.** Where an app allows it, buttons are pressed without moving your mouse.
-- **At home on Omarchy.** It follows your theme, corners and light or dark, as they change.
+- **One line at the top of your screen.** It opens downwards for a question or an answer, and closes again when you carry on.
+- **At home on Omarchy.** It follows your theme and light or dark, as they change.
 - **From a script.** `fingerless run "open the calculator"` works from a terminal or a keybinding.
 
 ## Get started
@@ -222,12 +223,13 @@ Superwhisper or any other company or project named here. Their names and logos b
 |---|---|
 | `agent.cpp` | The loop: ask the model, do the step, show it the window again |
 | `brain.cpp` | Talks to the model |
+| `dock.cpp` | Keeps the window at the top of the screen, through Hyprland |
 | `hands.cpp` | Reads windows, presses and types, through hypruse |
 | `safety.cpp` | Decides what needs your yes |
 | `phone.cpp`, `server.cpp` | Using the paired phone, and being used by it |
 | `tailnet.cpp` | Finds your phone on Tailscale |
 | `voice.cpp` | Listening, through Superwhisper |
-| `Main.qml`, `SettingsPage.qml`, `Hand.qml` | Everything you see |
+| `Main.qml`, `Exchange.qml`, `SettingsPage.qml`, `Glyph.qml`, `Hand.qml` | Everything you see |
 
 `bin/test` builds and runs the tests. `bin/strings` updates the list of texts after you change one.
 `QT_LOGGING_RULES="fingerless.steps.debug=true" fingerless` logs every step, including private text on screen.

@@ -16,6 +16,7 @@
 #include <QUrl>
 
 #include "backend.h"
+#include "dock.h"
 #include "theme.h"
 #include "translator.h"
 
@@ -84,11 +85,14 @@ int main(int argc, char *argv[]) {
     // A picture for the README never shows the user's own settings.
     Backend backend(nullptr, nullptr, looking ? qEnvironmentVariable("FINGERLESS_SETTINGS", "/nonexistent/settings.json") : QString());
 
+    Dock dock;
+
     QQmlApplicationEngine engine;
     QObject::connect(&translator, &Translator::changed, &engine, &QQmlEngine::retranslate);
     engine.rootContext()->setContextProperty("translator", &translator);
     engine.rootContext()->setContextProperty("theme", &theme);
     engine.rootContext()->setContextProperty("backend", &backend);
+    engine.rootContext()->setContextProperty("dock", &dock);
     engine.load(QUrl("qrc:/Main.qml"));
     if (engine.rootObjects().isEmpty())
         return 1;
@@ -97,13 +101,17 @@ int main(int argc, char *argv[]) {
     // the window decides when that ends the app.
     app.setQuitOnLastWindowClosed(false);
     auto *main = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst());
-    const auto bringUp = [main] {
+    const auto bringUp = [main, &dock] {
         if (main->isActive())
             return;
-        // A window can't move itself between workspaces or take the keyboard,
-        // but a new one gets both. Not show(), which makes a visible window fill the screen.
-        main->setVisible(false);
-        main->setVisible(true);
+        dock.prepare([main] {
+            if (main->isActive())
+                return;
+            // A window can't move itself between workspaces or take the keyboard,
+            // but a new one gets both. Not show(), which makes a visible window fill the screen.
+            main->setVisible(false);
+            main->setVisible(true);
+        });
     };
     backend.setInFront([main] { return main->isActive(); });
     QObject::connect(&backend, &Backend::wanted, &app, bringUp);

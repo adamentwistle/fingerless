@@ -18,7 +18,7 @@ Button {
     font.pixelSize: 13
     font.weight: Font.Medium
     background: Rectangle {
-        radius: theme.radius
+        radius: dock.rounding < 0 ? theme.radius : height / 2
         color: choice.main ? theme.accent : Qt.alpha(theme.foreground, choice.down ? 0.16 : choice.hovered ? 0.11 : 0.07)
         opacity: choice.enabled ? 1 : 0.4
         border.width: choice.visualFocus ? 2 : 0
