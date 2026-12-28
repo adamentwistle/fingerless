@@ -143,7 +143,13 @@ void Phone::hear(const Answer &answer) {
         return again(2000);
     }
     const int id = match.captured(1).toInt();
-    m_agent->ask(tr("Your phone asks"), question, tr("Allow"), [this, id](bool yes) {
+    Agent::Question asked{0, tr("Your phone asks"), question, tr("Allow"), {}, {}, {}};
+    // What it asks, then the exact words it would send.
+    asked.where = question.section("\n\n", 0, 0);
+    asked.words = question.section("\n\n", 1).trimmed();
+    if (asked.words.startsWith(QChar(0x201c)) && asked.words.endsWith(QChar(0x201d)))
+        asked.words = asked.words.mid(1, asked.words.size() - 2);
+    m_agent->ask(asked, [this, id](bool yes) {
         ++m_round; // Drops the poll that is under way.
         m_question.clear();
         tool("answer_question", {{"question_id", id}, {"yes", yes}});

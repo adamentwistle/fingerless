@@ -1057,7 +1057,7 @@ QJsonArray Agent::tools(bool phone, bool direct, bool page) {
     if (phone)
         all << tool("ask_phone",
                     "Have the user's phone do something, in plain words, through Thumbless on it. It can use any app there, send messages and say what "
-                    "the user missed. Put everything it needs in the command, since it can't see this computer.",
+                    "the user missed. Put everything it needs in the command, since it can't see this computer. Keep to the user's own words otherwise.",
                     {{"command", field("string", "What to do, such as: text Nadia on WhatsApp: I'll be home at 6")},
                      {"pass_on", field("boolean", "True if this is the last thing the command needs, and the phone's answer should go to the user as it is. It ends the command, which saves them a wait")}}, {"command"});
     return all;
