@@ -667,11 +667,11 @@ void Agent::openFolder(const QJsonObject &input, Done done) {
         return done(bad("There is no such folder in the user's home. Open the file manager and look there."));
     show(tr("Opening %1").arg(QFileInfo(path).fileName()));
     // Not every file manager lists its files where they can be read.
-    const QStringList names = QDir(path).entryList(QDir::AllEntries | QDir::NoDotAndDotDot, QDir::DirsFirst | QDir::Name | QDir::IgnoreCase);
+    const QStringList names = QDir(path).entryList(QDir::AllEntries | QDir::NoDotAndDotDot, QDir::Time);
     QStringList first;
     for (const QString &name : names.mid(0, 80))
         first << name.simplified() + (QFileInfo(path + '/' + name).isDir() ? "/" : "");
-    const QString inside = names.isEmpty() ? "It is empty." : QString("It holds %1:\n<screen>\n%2%3\n</screen>").arg(names.size()).arg(first.join('\n'), names.size() > first.size() ? "\n(and more)" : "");
+    const QString inside = names.isEmpty() ? "It is empty." : QString("It holds %1, the newest first:\n<screen>\n%2%3\n</screen>").arg(names.size()).arg(first.join('\n'), names.size() > first.size() ? "\n(and more)" : "");
     openWith(path, "Opened in the file manager", QFileInfo(path).fileName(), [done, inside](const Outcome &outcome) {
         Outcome all = outcome;
         if (!all.failed)
