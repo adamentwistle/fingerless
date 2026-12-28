@@ -1,9 +1,11 @@
 #include "direct.h"
 
+#include <QDBusArgument>
 #include <QDBusConnection>
 #include <QDBusConnectionInterface>
 #include <QDBusInterface>
 #include <QDBusMessage>
+#include <QDBusObjectPath>
 #include <QProcess>
 #include <QRegularExpression>
 #include <QTimer>
@@ -55,10 +57,18 @@ void volume(QObject *parent, const QString &value, Done done) {
     });
 }
 
-QString status(const QString &player) {
+QVariant about(const QString &player, const QString &what) {
     QDBusInterface properties(player, "/org/mpris/MediaPlayer2", "org.freedesktop.DBus.Properties");
     properties.setTimeout(500);
-    return properties.call("Get", kPlayer, "PlaybackStatus").arguments().value(0).value<QDBusVariant>().variant().toString();
+    return properties.call("Get", kPlayer, what).arguments().value(0).value<QDBusVariant>().variant();
+}
+
+QString status(const QString &player) { return about(player, "PlaybackStatus").toString(); }
+
+// Enough to tell one song from another.
+QString track(const QString &player) {
+    const auto all = qdbus_cast<QVariantMap>(about(player, "Metadata").value<QDBusArgument>());
+    return all["mpris:trackid"].value<QDBusObjectPath>().path() + all["mpris:trackid"].toString() + '\n' + all["xesam:title"].toString() + '\n' + all["xesam:url"].toString();
 }
 
 void media(QObject *parent, const QString &value, Done done) {
@@ -73,15 +83,23 @@ void media(QObject *parent, const QString &value, Done done) {
     if (fits.isEmpty())
         return done(sure(value == "play" ? "Nothing is open that can play. Open the app the user wants and start it there." : "Nothing is playing.", false));
     if (value == "play" && !playing.isEmpty())
-        return done(sure("Something is playing already."));
+        return done(sure("Something is playing already, which may not be what the user means.", false));
+    const QString before = track(fits.first());
     // Pausing means quiet, whatever it comes from. Anything else is for one player.
     for (const QString &player : value == "pause" ? fits : fits.mid(0, 1))
         QDBusConnection::sessionBus().send(QDBusMessage::createMethodCall(player, "/org/mpris/MediaPlayer2", kPlayer, methods[value]));
-    QTimer::singleShot(400, parent, [fits, value, done] {
+    QTimer::singleShot(value == "pause" ? 300 : 700, parent, [fits, value, before, done] {
+        if (value == "pause") {
+            for (const QString &player : fits)
+                if (status(player) == "Playing")
+                    return done(bad("Something is still playing."));
+            return done(sure("Paused."));
+        }
         const bool on = status(fits.first()) == "Playing";
-        if (value == "pause")
-            return done(on ? bad("It is still playing.") : sure("Paused."));
-        done(on ? sure("It is playing.") : sure("It didn't start playing. Open the app and start it there.", false));
+        if (value == "play")
+            return done(on ? sure("It is playing.") : sure("It didn't start playing. Open the app and start it there.", false));
+        const bool moved = track(fits.first()) != before;
+        done(moved ? sure("It moved to another one.") : sure("It was asked to, but doesn't say that it moved.", false));
     });
 }
 

@@ -380,6 +380,12 @@ private slots:
     void readsThePartOfAPagePeopleRead() {
         const QString page = "<html><head><title>No</title><style>p{color:red}</style></head><body><nav><a>Menu</a></nav><script>var a='<p>x</p>';</script>"
                              "<h1>Ben&nbsp;Nevis</h1><p>It is <b>1,345</b>\n metres &amp; Scottish.</p><table><tr><td>Height</td><td>1,345 m</td></tr></table><!-- hidden --></body></html>";
+        QCOMPARE(Page::words("<p>a < b &amp; c</p><!DOCTYPE x><P>d"), QString("a < b & c\nd"));
+        // Written to be slow: none of these ever closes.
+        QElapsedTimer took;
+        took.start();
+        Page::words(QString("<!--<script><nav <").repeated(100000));
+        QVERIFY2(took.elapsed() < 2000, qPrintable(QString::number(took.elapsed())));
         QCOMPARE(Page::words(page), QString("Ben Nevis\nIt is 1,345 metres & Scottish.\nHeight | 1,345 m |"));
     }
 
@@ -552,6 +558,21 @@ private slots:
         half.agent.start("go");
         QTRY_COMPARE(half.answer(), QString("All done."));
 
+        // Even one that worked, as far as anyone knows, may not have done what was meant.
+        Desk unsure;
+        unsure.brain.together = true;
+        unsure.brain.steps = {{"key", {{"window", "0xslack"}, {"keys", "tab"}}}, {"window", show}};
+        unsure.agent.start("go");
+        QTRY_COMPARE(unsure.answer(), QString("All done."));
+
+        // Closing a window that stays, perhaps to ask about saving, isn't closing it.
+        Desk stays;
+        stays.brain.steps = {{"window", {{"window", "0xslack"}, {"action", "close"}, {"finish", "Closed."}}}};
+        stays.agent.start("go");
+        QTRY_VERIFY(stays.agent.question());
+        stays.agent.answer(stays.agent.question()->id, true);
+        QTRY_COMPARE(stays.answer(), QString("All done."));
+
         // And never for something that can't tell whether it worked.
         Desk typed;
         typed.brain.steps = {{"type", {{"window", "0xslack"}, {"text", "hi"}, {"finish", "Sent."}}}};
@@ -608,6 +629,48 @@ private slots:
             QCOMPARE(hands.done[1].second["keys"].toString(), QString("ctrl+a"));
             QCOMPARE(hands.done[2].second["text"].toString(), words);
         }
+    }
+
+    // “Fill this in” must never end up pressing a button.
+    void writingOnlyGoesIntoFields() {
+        class Page : public FakeHands {
+        public:
+            void call(const QString &tool, const QJsonObject &arguments, Done reply) override {
+                if (tool == "click_ui" && arguments.contains("text"))
+                    return reply({"it has no editable text to replace", {}, {}, true});
+                FakeHands::call(tool, arguments, std::move(reply));
+            }
+        };
+        Page hands;
+        hands.controls = {control("push button", "Send"), control("entry", "Search"), control("entry", "Message Sam")};
+        FakeBrain brain;
+        Agent agent(&hands, &brain);
+        agent.settle = 0;
+        brain.steps = {{"read_window", {{"window", "0xslack"}}}, {"write", {{"element", 1}, {"text", "x"}}}};
+        agent.start("go");
+        QTRY_COMPARE(agent.log().last().answer, QString("All done."));
+        QVERIFY(hands.done.isEmpty());
+
+        // After writing a message, Enter sends it, even if a search had the keyboard before.
+        brain.together = true;
+        brain.steps = {{"read_window", {{"window", "0xslack"}}}, {"press", {{"element", 5}}}, {"read_window", {{"window", "0xslack"}}},
+                       {"write", {{"element", 9}, {"text", "Hello"}}}, {"key", {{"window", "0xslack"}, {"keys", "enter"}}}};
+        agent.start("go");
+        QTRY_VERIFY(agent.question() || !agent.busy());
+        QVERIFY(agent.question());
+        QVERIFY(agent.question()->detail.contains("Hello"));
+    }
+
+    void aPointIsForAPictureTheModelHasSeen() {
+        Desk desk;
+        desk.brain.steps = {{"see", {{"window", "0xslack"}}}};
+        desk.agent.start("go");
+        QTRY_COMPARE(desk.answer(), QString("All done."));
+        desk.brain.together = true;
+        desk.brain.steps = {{"see", {{"window", "0xbrave-browser"}}}, {"click_at", {{"x", 50}, {"y", 50}, {"what", "row"}}}};
+        desk.agent.start("go");
+        QTRY_COMPARE(desk.answer(), QString("All done."));
+        QVERIFY(desk.hands.done.isEmpty());
     }
 
     void waitsForAWindowToChangeAndSettle() {

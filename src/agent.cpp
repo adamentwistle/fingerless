@@ -216,6 +216,8 @@ void Agent::execute(const QJsonArray &calls, int index, QJsonArray results) {
     }
     const QJsonObject call = calls[index].toObject();
     m_more = index + 1 < calls.size();
+    if (index == 0)
+        m_certain = true;
     m_hands->locked(live([this, calls, index, results, call](bool locked) mutable {
         if (locked) {
             m_messages = {};
@@ -235,6 +237,9 @@ void Agent::execute(const QJsonArray &calls, int index, QJsonArray results) {
             }
             if (index + 1 == calls.size() && finishAhead(call, outcome, results))
                 return;
+            // Only looking changes nothing. Anything else has to know that it worked.
+            static const QSet<QString> looking{"read_window", "see", "read_page"};
+            m_certain = m_certain && (outcome.sure || looking.contains(call["name"].toString()));
             execute(calls, index + 1, results);
         }));
     }));
@@ -243,7 +248,7 @@ void Agent::execute(const QJsonArray &calls, int index, QJsonArray results) {
 // The model may say in advance what to tell the user if this works, so nobody waits for it to say so afterwards.
 bool Agent::finishAhead(const QJsonObject &call, const Outcome &outcome, const QJsonArray &results) {
     const QString words = !outcome.relay.isEmpty() ? outcome.relay : outcome.sure ? call["input"].toObject()["finish"].toString().trimmed() : QString();
-    if (words.isEmpty() || outcome.failed)
+    if (words.isEmpty() || outcome.failed || !m_certain)
         return false;
     for (const auto &result : results)
         if (result.toObject()["is_error"].toBool())
@@ -704,7 +709,7 @@ void Agent::picture(const QString &address, Done done) {
             const QJsonObject about = QJsonDocument::fromJson(outcome.text.toUtf8()).object();
             const QJsonArray where = about["geometry"].toArray();
             if (where.size() == 4 && about["scale"].toDouble() > 0)
-                m_picture = Picture{address, {where[0].toDouble(), where[1].toDouble(), where[2].toDouble(), where[3].toDouble()}, about["scale"].toDouble(), QImage::fromData(QByteArray::fromBase64(outcome.image))};
+                m_picture = Picture{address, {where[0].toDouble(), where[1].toDouble(), where[2].toDouble(), where[3].toDouble()}, about["scale"].toDouble(), QImage::fromData(QByteArray::fromBase64(outcome.image)), m_steps};
         }
         Outcome result = outcome;
         if (!outcome.failed)
@@ -771,21 +776,25 @@ void Agent::write(const QJsonObject &input, Done done) {
     if (!listed || listed->name.isEmpty())
         return done(bad("There is no named field with that number in the latest list. Use read_window, or press the field and use type."));
     const Element wanted = *listed;
+    const bool field = wanted.role.contains("entry") || wanted.role.contains("text");
     withWindow(wanted.window, done, [=, this](const QJsonObject &) {
         show(tr("Typing"));
         const QString words = input["text"].toString();
         const Done written = [=, this](const Outcome &outcome) {
             if (outcome.failed)
                 return done(outcome);
-            if (!Safety::searchField(wanted.name))
+            if (!Safety::searchField(wanted.name)) {
                 m_typed[wanted.window] = words;
+                m_searching.remove(wanted.window); // Enter would send this now, and not search for it.
+            }
             // Filling a field in leaves the rest where it was, and press looks for its button afresh.
             report(outcome.text, wanted.window, done, true);
         };
         // Same name twice comes back as a list to pick from, never as a guess.
         m_hands->call("click_ui", {{"window", wanted.window}, {"name", wanted.name}, {"text", words}}, live([=, this](const Outcome &outcome) {
             // Fields in web pages often can't be filled in from outside, only typed into. A new line would send.
-            if (!outcome.failed || !outcome.text.contains("no editable text") || words.isEmpty() || words.contains(QRegularExpression("[\\x00-\\x1f]")))
+            // Pressing anything but a field to get there could be pressing Send.
+            if (!field || !outcome.failed || !outcome.text.contains("no editable text") || words.isEmpty() || words.contains(QRegularExpression("[\\x00-\\x1f]")))
                 return written(outcome);
             const auto keyboard = [=, this](const QJsonObject &what, Done then) {
                 QJsonObject arguments = what;
@@ -795,6 +804,10 @@ void Agent::write(const QJsonObject &input, Done done) {
             m_hands->call("click_ui", {{"window", wanted.window}, {"name", wanted.name}, {"background", true}}, live([=, this](const Outcome &focused) {
                 if (focused.failed)
                     return done(focused);
+                if (Safety::searchField(wanted.name))
+                    m_searching << wanted.window;
+                else
+                    m_searching.remove(wanted.window);
                 QTimer::singleShot(settle ? 100 : 0, this, live([=] {
                     keyboard({{"action", "key"}, {"keys", "ctrl+a"}}, [=](const Outcome &chosen) {
                         if (chosen.failed)
@@ -879,6 +892,9 @@ void Agent::point(const QJsonObject &input, bool scroll, Done done) {
     if (!m_picture)
         return done(bad("Use see on the window first, so there is a picture to point at."));
     const Picture picture = *m_picture;
+    // Points in a turn were picked before anything in it was done, so they can't be about a picture taken since.
+    if (picture.turn == m_steps)
+        return done(bad("There is a newer picture than the one that point was picked from. Look at it first."));
     const QPointF spot = picture.area.topLeft() + QPointF(input["x"].toDouble(), input["y"].toDouble()) / picture.scale;
     if (!picture.area.contains(spot))
         return done(bad("That point is outside the picture."));
@@ -912,8 +928,9 @@ void Agent::point(const QJsonObject &input, bool scroll, Done done) {
                                 pointer["scroll_dy"] = input["down"].toInt(5);
                             else
                                 pointer["double"] = input["double"].toBool();
-                            // It can't tell which of two floating windows is on top, but this one was just put there.
-                            if (raised)
+                            // It can't tell which of two floating windows is on top, but this one was just put there. A
+                            // tiled one stays below any that float, so there its own check has to stand.
+                            if (raised && window["floating"].toBool())
                                 pointer["background"] = false;
                             const auto send = [=, this] { m_hands->call("pointer", pointer, live(after)); };
                             if (scroll || picture.image.isNull())
@@ -986,10 +1003,16 @@ void Agent::window(const QJsonObject &input, Done done) {
             m_hands->call("hypr", arguments, live([=, this](const Outcome &outcome) {
                 if (outcome.failed)
                     return done(outcome);
-                report(outcome.text, {}, [done](const Outcome &seen) {
-                    Outcome all = seen;
-                    all.sure = true;
-                    done(all);
+                report(outcome.text, {}, [=, this](const Outcome &seen) {
+                    // The rest are switches, so there is no telling which way they went. One that was closed may be asking whether to save.
+                    windows([=](const QJsonArray &open, const QString &) {
+                        bool there = false;
+                        for (const auto &one : open)
+                            there = there || one.toObject()["address"].toString() == address;
+                        Outcome all = seen;
+                        all.sure = action == "close" ? !there : there && (action == "show" || action == "move");
+                        done(all);
+                    });
                 });
             }));
         });

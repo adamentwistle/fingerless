@@ -56,6 +56,7 @@ ApplicationWindow {
     // A command's answer opens to show its steps.
     property var unfolded: ({})
     function fold(key) {
+        list.following = false // The steps open below what was clicked.
         const now = Object.assign({}, unfolded)
         now[key] = !now[key]
         unfolded = now
@@ -192,9 +193,12 @@ ApplicationWindow {
                         spacing: 18
                         model: backend.log
                         boundsBehavior: Flickable.StopAtBounds
-                        ScrollBar.vertical: ScrollBar {}
-                        onCountChanged: Qt.callLater(positionViewAtEnd)
-                        onContentHeightChanged: Qt.callLater(positionViewAtEnd)
+                        ScrollBar.vertical: ScrollBar { id: bar }
+                        // Keeps to the end as an answer grows, unless the user has scrolled up to read something.
+                        property bool following: true
+                        onContentYChanged: if (moving || bar.pressed) following = atYEnd
+                        onCountChanged: { following = true; Qt.callLater(positionViewAtEnd) }
+                        onContentHeightChanged: if (following) Qt.callLater(positionViewAtEnd)
                         delegate: ColumnLayout {
                             id: entry
                             required property var modelData

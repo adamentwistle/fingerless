@@ -4,18 +4,19 @@
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QRegularExpression>
+#include <QSet>
 #include <QStringDecoder>
 #include <QTextDocumentFragment>
 #include <QTimer>
-#include <memory>
 
 #include "tailnet.h"
 
 namespace {
 
-constexpr qint64 kMostBytes = 3 * 1024 * 1024;
+constexpr qint64 kMostBytes = 2 * 1024 * 1024;
 constexpr int kMostWords = 24000; // characters
-constexpr int kPatience = 8000;
+constexpr int kPatience = 8000; // for the next bit of it
+constexpr int kLongest = 15000; // for all of it
 
 Outcome bad(const QString &why) { return {why + " Open it in the browser instead.", {}, {}, true}; }
 
@@ -37,6 +38,7 @@ void get(QObject *parent, QNetworkAccessManager *network, const QUrl &url, int h
         request.setRawHeader("Accept", "text/html,text/plain;q=0.9");
         request.setTransferTimeout(kPatience);
         auto *reply = network->get(request);
+        QTimer::singleShot(kLongest, reply, &QNetworkReply::abort);
         QObject::connect(reply, &QNetworkReply::downloadProgress, reply, [reply](qint64 got, qint64) {
             if (got > kMostBytes)
                 reply->abort();
@@ -84,20 +86,60 @@ bool open(const QHostAddress &address) {
     return plain.isInSubnet(QHostAddress("2000::"), 3) && !plain.isInSubnet(QHostAddress("2002::"), 16) && !plain.isInSubnet(QHostAddress("2001::"), 32);
 }
 
+// One pass from start to end, because a page could be written to make anything cleverer take for ever.
 QString words(const QString &html) {
-    QString rest = html;
-    static const QRegularExpression unseen("<(script|style|noscript|template|svg|nav|footer|form|iframe|head)\\b.*?</\\1\\s*>|<!--.*?-->",
-                                           QRegularExpression::CaseInsensitiveOption | QRegularExpression::DotMatchesEverythingOption);
-    static const QRegularExpression images("<(img|input|link|meta|source)\\b[^>]*>", QRegularExpression::CaseInsensitiveOption);
-    static const QRegularExpression cells("</t[dh]\\s*>", QRegularExpression::CaseInsensitiveOption);
-    static const QRegularExpression ends("</?(p|div|li|tr|h[1-6]|section|article|ul|ol|table|dd|dt|blockquote|header|main|aside)\\b[^>]*>|<br\\b[^>]*>", QRegularExpression::CaseInsensitiveOption);
-    static const QRegularExpression tags("<[^>]*>");
-    static const QRegularExpression spaces("[ \\t\\x{a0}\\x{200b}]+"), gaps("\\s*\\n\\s*");
-    rest.remove(unseen).remove(images).replace(gaps, " ").replace(cells, " | ").replace(ends, "\n").remove(tags);
-    // Only entities are left for this to turn into letters.
+    static const QSet<QString> unseen{"script", "style", "noscript", "template", "svg", "nav", "footer", "form", "iframe", "head"};
+    static const QSet<QString> breaks{"p",  "div", "li", "tr", "h1",         "h2",     "h3",   "h4",    "h5", "h6", "section", "article",
+                                      "ul", "ol",  "br", "dd", "dt",         "table",  "main", "aside", "header", "blockquote"};
+    QString text;
+    QSet<QString> endless; // opened and never closed, so there is no use looking again
+    qsizetype at = 0;
+    while (at < html.size()) {
+        const qsizetype open = html.indexOf('<', at);
+        text += QStringView(html).mid(at, (open < 0 ? html.size() : open) - at).toString().replace('\n', ' ');
+        if (open < 0)
+            break;
+        if (QStringView(html).mid(open, 4) == QStringLiteral("<!--")) {
+            const qsizetype end = endless.contains("!--") ? -1 : html.indexOf("-->", open + 4);
+            if (end < 0)
+                endless << "!--";
+            at = end < 0 ? open + 4 : end + 3;
+            continue;
+        }
+        qsizetype letter = open + 1;
+        const bool closing = letter < html.size() && html[letter] == '/';
+        letter += closing;
+        const qsizetype start = letter;
+        while (letter < html.size() && letter - start < 12 && html[letter].isLetterOrNumber())
+            ++letter;
+        const QString name = html.mid(start, letter - start).toLower();
+        if (name.isEmpty()) { // “a < b” is just words.
+            text += closing || (letter < html.size() && html[letter] == '!') ? "" : "<";
+            const qsizetype end = closing || (letter < html.size() && html[letter] == '!') ? html.indexOf('>', letter) : -1;
+            at = end < 0 ? open + 1 : end + 1;
+            continue;
+        }
+        qsizetype end = html.indexOf('>', letter);
+        if (end < 0)
+            break;
+        if (!closing && unseen.contains(name) && !endless.contains(name)) {
+            const qsizetype close = html.indexOf("</" + name, end, Qt::CaseInsensitive);
+            if (close < 0)
+                endless << name;
+            else
+                end = qMax(end, html.indexOf('>', close));
+        }
+        if (closing && (name == "td" || name == "th"))
+            text += " | ";
+        else if (breaks.contains(name))
+            text += '\n';
+        at = end + 1;
+    }
+    static const QRegularExpression spaces("[ \\t\\r\\x{a0}\\x{200b}]+");
     QStringList lines;
-    for (const QString &line : rest.split('\n')) {
-        const QString plain = (line.contains('&') ? QTextDocumentFragment::fromHtml(line).toPlainText() : QString(line)).replace(spaces, " ").trimmed();
+    for (const QString &line : text.split('\n')) {
+        // Only entities are left for this to turn into letters.
+        const QString plain = (line.contains('&') ? QTextDocumentFragment::fromHtml(QString(line).replace('<', "&lt;")).toPlainText() : QString(line)).replace(spaces, " ").trimmed();
         if (!plain.isEmpty() && plain != "|")
             lines << plain;
     }

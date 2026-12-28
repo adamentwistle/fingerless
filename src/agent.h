@@ -81,6 +81,7 @@ private:
         QRectF area;
         double scale = 1;
         QImage image;
+        int turn = 0; // which turn it was taken in: the model has only seen those from before this one
     };
 
     // Wraps a callback so it does nothing once the command has ended.
@@ -134,6 +135,7 @@ private:
     int m_steps = 0;
     QString m_saying;
     bool m_busy = false;
+    bool m_certain = true; // whether everything done in this turn is known to have worked
     bool m_more = false; // whether the model asked for something else straight after this
     QVector<Exchange> m_log;
     QJsonArray m_messages;
