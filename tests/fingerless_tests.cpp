@@ -559,6 +559,15 @@ private slots:
         }
     }
 
+    void knowsWhetherAMessageLanded() {
+        QVERIFY(Safety::landed("Dinner was lovely", "3. static “Dinner was lovely”\n4. entry “Message”"));
+        QVERIFY(!Safety::landed("Dinner was lovely", "3. entry “Message” = Dinner was lovely\n4. static “Dinner was lovely”"));
+        QVERIFY(!Safety::landed("Dinner was lovely", "3. static “Hello”"));
+        QVERIFY(!Safety::landed("Dinner was lovely", "3. static “Dinner was lovely”\n4. button “Retry”"));
+        QVERIFY(!Safety::landed("ok", "3. static “ok”"));
+        QVERIFY(!Safety::landed("", "3. static “ok”"));
+    }
+
     void endsWithTheWordsGivenInAdvance() {
         const QJsonObject show{{"window", "0xslack"}, {"action", "show"}, {"finish", "Slack is in front of you."}};
         Desk desk;
@@ -593,6 +602,21 @@ private slots:
         typed.brain.steps = {{"type", {{"window", "0xslack"}, {"text", "hi"}, {"finish", "Sent."}}}};
         typed.agent.start("go");
         QTRY_COMPARE(typed.answer(), QString("All done."));
+    }
+
+    void saysSentOnlyOnceItIsInTheChat() {
+        for (const bool arrives : {true, false}) {
+            Desk desk;
+            desk.hands.controls = {control("entry", "Message"), control("push button", "Send")};
+            desk.brain.together = true;
+            desk.brain.steps = {{"read_window", {{"window", "0xslack"}}}, {"write", {{"element", 1}, {"text", "Running late"}}}, {"press", {{"element", 2}, {"commits", true}, {"finish", "I told them."}}}};
+            desk.agent.start("tell them I'm late");
+            QTRY_VERIFY(desk.agent.question());
+            if (arrives)
+                desk.hands.controls << control("static", "Running late");
+            desk.agent.answer(desk.agent.question()->id, true);
+            QTRY_COMPARE(desk.answer(), arrives ? QString("I told them.") : QString("All done."));
+        }
     }
 
     void fillsInAndSendsInOneTurn() {

@@ -18,6 +18,8 @@ bool terminal(const QString &windowClass);
 bool browser(const QString &windowClass);
 
 // Windows that must never be operated: our own, where the approvals are.
+// Whether words that were just sent are now among what a window lists, and no longer in one of its fields.
+bool landed(const QString &words, const QString &listing);
 // Where Enter only works out a sum.
 bool calculator(const QString &windowClass);
 bool ours(const QString &windowClass);

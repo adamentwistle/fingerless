@@ -138,6 +138,7 @@ private:
     QString m_saying;
     bool m_busy = false;
     bool m_certain = true; // whether everything done in this turn is known to have worked
+    bool m_wrote = false;    // whether a field was filled in during it, which only a message that arrived vouches for
     bool m_more = false; // whether the model asked for something else straight after this
     QVector<Exchange> m_log;
     QJsonArray m_messages;

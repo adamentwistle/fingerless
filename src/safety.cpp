@@ -39,6 +39,25 @@ bool browser(const QString &windowClass) {
     return browsers.match(windowClass).hasMatch();
 }
 
+bool landed(const QString &words, const QString &listing) {
+    const QString wanted = words.simplified();
+    // A short “ok” is in many windows already, so its being there says nothing.
+    if (wanted.size() < 8)
+        return false;
+    static const QRegularExpression trouble("\\b(not sent|not delivered|failed|couldn['’]?t send|sending|retry|resend|try again)\\b", QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression field("^\\d+\\. [^“]*(entry|text box|textbox)");
+    bool there = false;
+    for (const QString &line : listing.split('\n')) {
+        const bool holds = line.simplified().contains(wanted);
+        if (field.match(line).hasMatch() && holds)
+            return false;
+        if (trouble.match(line.simplified().remove(wanted)).hasMatch())
+            return false;
+        there = there || holds;
+    }
+    return there;
+}
+
 bool calculator(const QString &windowClass) {
     static const QRegularExpression calculators("^(omacalc|gnome-calculator|org\\.gnome\\.calculator|kcalc|org\\.kde\\.(kcalc|kalk)|qalculate.*|galculator|speedcrunch)$",
                                                 QRegularExpression::CaseInsensitiveOption);

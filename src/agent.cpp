@@ -220,8 +220,10 @@ void Agent::execute(const QJsonArray &calls, int index, QJsonArray results) {
     }
     const QJsonObject call = calls[index].toObject();
     m_more = index + 1 < calls.size();
-    if (index == 0)
+    if (index == 0) {
         m_certain = true;
+        m_wrote = false;
+    }
     m_hands->locked(live([this, calls, index, results, call](bool locked) mutable {
         if (locked) {
             m_messages = {};
@@ -243,7 +245,9 @@ void Agent::execute(const QJsonArray &calls, int index, QJsonArray results) {
                 return;
             // Only looking changes nothing. Anything else has to know that it worked.
             static const QSet<QString> looking{"read_window", "see", "read_page"};
-            m_certain = m_certain && (outcome.sure || looking.contains(call["name"].toString()));
+            const QString name = call["name"].toString();
+            m_wrote = m_wrote || name == "write";
+            m_certain = m_certain && (outcome.sure || name == "write" || looking.contains(name));
             execute(calls, index + 1, results);
         }));
     }));
@@ -252,7 +256,7 @@ void Agent::execute(const QJsonArray &calls, int index, QJsonArray results) {
 // The model may say in advance what to tell the user if this works, so nobody waits for it to say so afterwards.
 bool Agent::finishAhead(const QJsonObject &call, const Outcome &outcome, const QJsonArray &results) {
     const QString words = !outcome.relay.isEmpty() ? outcome.relay : outcome.sure ? call["input"].toObject()["finish"].toString().trimmed() : QString();
-    if (words.isEmpty() || outcome.failed || !m_certain)
+    if (words.isEmpty() || outcome.failed || !m_certain || (m_wrote && call["name"] != "press"))
         return false;
     for (const auto &result : results)
         if (result.toObject()["is_error"].toBool())
@@ -352,8 +356,8 @@ void Agent::approve(const QJsonObject &window, const QString &what, const QStrin
             typedText(address, [=, this](const QString &now) {
                 if (now != typed)
                     return failed(bad("The user said yes, but the text changed meanwhile, so nothing was pressed. Look again."));
-                m_typed.remove(address);
                 then();
+                m_typed.remove(address);
             });
         });
     });
@@ -792,6 +796,9 @@ void Agent::press(const QJsonObject &input, Done done) {
         const auto first = [=](std::function<void(int)> then) { needed ? locate(then) : then(0); }; // Without a question in between, looking once is enough.
         first([=, this](int) {
             approve(window, tr("Press “%1”?").arg(shorten(wanted.name, 60)), input["purpose"].toString(), needed, done, [=, this] {
+                // What was agreed to is known, so whether it went can be seen: gone from the box, and there in the chat.
+                static const QRegularExpression sends("\\b(send|post|reply)\\b", QRegularExpression::CaseInsensitiveOption);
+                const QString words = needed && sends.match(wanted.name).hasMatch() ? m_typed.value(wanted.window) : QString();
                 show(tr("Pressing %1").arg(shorten(wanted.name, 40)));
                 locate([=, this](int index) {
                     // Through the app itself, never the mouse, which would hit whatever is on top: our own window, for one.
@@ -803,7 +810,11 @@ void Agent::press(const QJsonObject &input, Done done) {
                                           m_searching << wanted.window;
                                       else
                                           m_searching.remove(wanted.window);
-                                      report(outcome.text, wanted.window, done);
+                                      report(outcome.text, wanted.window, [done, words](const Outcome &seen) {
+                                          Outcome all = seen;
+                                          all.sure = Safety::landed(words, seen.text);
+                                          done(all);
+                                      });
                                   }));
                 });
             });
@@ -1086,7 +1097,10 @@ QJsonArray Agent::tools(bool phone, bool direct, bool page) {
              {"window"}),
         tool("see", "Get a picture of a window, for apps that list no controls or when what matters isn't a control. Without a window, the whole screen.",
              {{"window", window}}, {}),
-        tool("press", "Press a control from the latest list.", {{"element", element}, {"commits", commits}, {"purpose", purpose}}, {"element"}),
+        tool("press", "Press a control from the latest list.",
+             {{"element", element}, {"commits", commits}, {"purpose", purpose},
+              {"finish", field("string", "Only when this sends the last message the command needs: what to tell the user once it has gone, such as: I told Sam that dinner was lovely. It is only used if the message is then in the chat")}},
+             {"element"}),
         tool("write", "Replace the whole contents of a text field from the latest list. Doesn't submit it.",
              {{"element", element}, {"text", field("string", "The full new contents")}}, {"element", "text"}),
         tool("type", "Type at the cursor in a window. Doesn't press Enter. A new line counts as Enter, so avoid them in chats.",
