@@ -18,6 +18,7 @@
 
 #include "apps.h"
 #include "backend.h"
+#include "direct.h"
 #include "safety.h"
 #include "tailnet.h"
 #include "theme.h"
@@ -357,6 +358,36 @@ private slots:
         Pieces half;
         half.add(all.left(all.size() / 2));
         QVERIFY(!half.complete());
+    }
+
+    void volumeTakesPlainWords() {
+        QCOMPARE(Direct::volumeArguments("30 %").last(), QString("30%"));
+        QCOMPARE(Direct::volumeArguments("Up").last(), QString("10%+"));
+        QCOMPARE(Direct::volumeArguments("mute"), QStringList({"set-mute", "@DEFAULT_AUDIO_SINK@", "1"}));
+        for (const char *nonsense : {"", "loud", "101", "-5", "30; reboot"})
+            QVERIFY2(Direct::volumeArguments(nonsense).isEmpty(), nonsense);
+        QCOMPARE(Direct::volumeInWords("Volume: 0.30\n").value(), QString("The volume is 30%."));
+        QCOMPARE(Direct::volumeInWords("Volume: 0.30 [MUTED]").value(), QString("The sound is muted."));
+        QVERIFY(!Direct::volumeInWords("no such node"));
+    }
+
+    void controlsAreOnlyOfferedWhereThereIsADesktop() {
+        Desk desk;
+        desk.agent.start("go");
+        QTRY_COMPARE(desk.answer(), QString("All done."));
+        QVERIFY(!desk.brain.offered.contains("control"));
+        QString asked;
+        desk.agent.direct = [&](const QString &what, const QString &value, Done done) {
+            asked = what + " " + value;
+            Outcome outcome{"The volume is 30%.", {}, {}, false};
+            outcome.sure = true;
+            done(outcome);
+        };
+        desk.brain.steps = {{"control", {{"what", "volume"}, {"value", "30"}, {"finish", "The volume is at 30%."}}}};
+        desk.agent.start("volume to 30");
+        QTRY_COMPARE(desk.answer(), QString("The volume is at 30%."));
+        QCOMPARE(asked, QString("volume 30"));
+        QVERIFY(desk.brain.offered.contains("control"));
     }
 
     void knowsAnEmptySocketFromAMicrophone() {

@@ -45,6 +45,7 @@ Android. **Pair the two and either one can use the other.**
 | **Look things up** | "Find a pancake recipe and show it to me" |
 | **Use your phone** | "Text Sam the link I have open" |
 | **Catch up** | "What did I miss on my phone?" |
+| **Control the sound** | "Turn the volume down to 30 percent", "skip this song" |
 | **From your phone** | "On my computer, open the slides and put them full screen" |
 
 It works the windows the way you do, by reading them and pressing things. So it isn't limited to apps with a special

@@ -10,7 +10,8 @@ options=('!debug')
 depends=('gcc-libs' 'glibc' 'hicolor-icon-theme' 'hyprland' 'hypruse' 'libnotify' 'qt6-base' 'qt6-declarative' 'qt6-svg' 'qt6-wayland' 'xdg-utils')
 makedepends=('cmake' 'gcc' 'make')
 optdepends=('tailscale: pairing with Thumbless on a phone'
-            'superwhisper-bin: speaking commands')
+            'superwhisper-bin: speaking commands'
+            'wireplumber: changing the volume')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
 sha256sums=('b4075897300c93a12cf2dbff277227cfe1fd3a02772bdd95ea8f360cbbcd1803')
 

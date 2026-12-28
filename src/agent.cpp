@@ -177,7 +177,7 @@ void Agent::think() {
     }
     QElapsedTimer asked;
     asked.start();
-    m_brain->next(system(), tools(bool(phone) && !m_log.last().fromPhone), m_messages, live([this, asked](const Reply &reply) {
+    m_brain->next(system(), tools(bool(phone) && !m_log.last().fromPhone, bool(direct)), m_messages, live([this, asked](const Reply &reply) {
         qCDebug(steps) << "TURN" << asked.elapsed() << "ms, read" << reply.usage["input_tokens"].toInt() << "new and"
                        << reply.usage["cache_read_input_tokens"].toInt() << "known, wrote" << reply.usage["output_tokens"].toInt();
         if (!reply.problem.isEmpty()) {
@@ -569,6 +569,10 @@ void Agent::perform(const QString &tool, const QJsonObject &input, Done done) {
         QTimer::singleShot(qBound(1, input["seconds"].toInt(2), 20) * 1000, this, live([=, this] { report("Waited.", address, done); }));
         return;
     }
+    if (tool == "control" && direct) {
+        show(input["what"] == "volume" ? tr("Changing the volume") : tr("Controlling playback"));
+        return direct(input["what"].toString(), input["value"].toString(), live(done));
+    }
     if (tool == "ask_phone" && phone && !m_log.last().fromPhone) {
         show(tr("Asking your phone"));
         return phone(input["command"].toString(), live([done, whole = input["pass_on"].toBool()](const Outcome &outcome) {
@@ -954,7 +958,7 @@ void Agent::window(const QJsonObject &input, Done done) {
 
 // ---- What the model is told ----
 
-QJsonArray Agent::tools(bool phone) {
+QJsonArray Agent::tools(bool phone, bool direct) {
     const QJsonObject window = field("string", "The window's address, such as 0x55e0a4740170");
     const QJsonObject element = field("integer", "The control's number in the latest list");
     const QJsonObject commits = field("boolean", "True if this sends, posts, pays, orders, runs, deletes or can't be undone");
@@ -1002,6 +1006,11 @@ QJsonArray Agent::tools(bool phone) {
              {"window", "action"}),
         tool("wait", "Wait for something to load, then see what is open.", {{"seconds", field("integer", "1 to 20")}, {"window", window}}, {"seconds"}),
     };
+    if (direct)
+        all << tool("control", "Change the volume, or control whatever is playing, without opening anything. It says how it went, so there is no need to check.",
+                    {{"what", QJsonObject{{"type", "string"}, {"enum", QJsonArray{"volume", "media"}}}},
+                     {"value", field("string", "volume: 0 to 100, up, down, mute or unmute. media: play, pause, next or previous")},
+                     {"finish", finish}}, {"what", "value"});
     if (phone)
         all << tool("ask_phone",
                     "Have the user's phone do something, in plain words, through Thumbless on it. It can use any app there, send messages and say what "

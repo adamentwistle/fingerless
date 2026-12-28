@@ -8,6 +8,7 @@
 #include <QStandardPaths>
 #include <QUrl>
 
+#include "direct.h"
 #include "tailnet.h"
 
 namespace {
@@ -52,6 +53,8 @@ Backend::Backend(Hands *hands, Brain *brain, const QString &settings, QObject *p
     m_serve.setInterval(30000);
     connect(&m_serve, &QTimer::timeout, this, &Backend::serve);
     m_agent.appsDescribe = appsDescribe();
+    if (m_real)
+        m_agent.direct = [this](const QString &what, const QString &value, Done done) { Direct::control(this, what, value, std::move(done)); };
     if (auto *hypruse = qobject_cast<Hypruse *>(m_hands))
         hypruse->setAppsDescribe(appsDescribe());
     useBrain();
