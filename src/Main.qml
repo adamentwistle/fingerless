@@ -47,10 +47,12 @@ ApplicationWindow {
     // Even, so half of any change is a whole pixel.
     readonly property int wanted: 2 * Math.ceil(Math.max(line.height + (note.visible ? note.height : 0) + below,
                                                          help.visible ? help.implicitHeight + 24 : 0) / 2)
+    // What was last asked for. The height itself can lag behind while the desktop catches up.
+    property int fitted: 60
     onWantedChanged: Qt.callLater(fit)
     Component.onCompleted: fit()
     function fit() {
-        const by = wanted - height
+        const by = wanted - fitted
         if (by === 0)
             return
         // The least may never be more than the most, not even in between.
@@ -62,6 +64,7 @@ ApplicationWindow {
             maximumHeight = wanted
         }
         height = wanted
+        fitted = wanted
         if (visible)
             dock.grew(by)
     }

@@ -20,7 +20,7 @@
 <p align="center">
   <img src="assets/readme/pair.webp" width="100%" alt="The Thumbless and Fingerless video. Ask your phone, and your computer starts the slideshow. Ask your computer, and your phone texts Sam the page you have open. It asks before it sends.">
 </p>
-<p align="center"><sub>Real recordings, sped up, with made-up chats. <a href="https://github.com/adamentwistle/fingerless/raw/main/assets/readme/pair.mp4">Get the video with sound</a></sub></p>
+<p align="center"><sub>Real recordings, sped up, with made-up chats, from before the window became a dock. <a href="https://github.com/adamentwistle/fingerless/raw/main/assets/readme/pair.mp4">Get the video with sound</a></sub></p>
 
 ## Say what you want done, not where to click
 
@@ -32,9 +32,14 @@ before it sends them. It's the desktop half of [Thumbless](https://github.com/ad
 Android. **Pair the two and either one can use the other.**
 
 <p align="center">
+  <img src="assets/readme/dock.png" width="100%" alt="The Fingerless dock four ways: one line waiting for a command, the same line naming the step it is on, opened with an answer that asks which Sam, and opened with a question before it presses Send">
+</p>
+<p align="center"><sub>One line at the top of your screen. It opens when it has an answer or a question, and closes when you carry on.</sub></p>
+
+<p align="center">
   <img src="assets/readme/demo.gif" width="100%" alt="The command: work out 18% of 240 on the calculator, then message it to Sam. Fingerless does the sum, asks which Sam, types the message, asks for approval, then sends it.">
 </p>
-<p align="center"><sub>A real command, sped up. The chat is a made-up one for testing. It took 29 seconds, not counting the typing.</sub></p>
+<p align="center"><sub>A real command, sped up. The chat is a made-up one for testing. It took 29 seconds, not counting the typing. Recorded before the window became a dock.</sub></p>
 
 ## What you can say
 
@@ -58,7 +63,7 @@ integration.
   <tr>
     <td width="33%" align="center"><img src="assets/readme/which.png" width="270" alt="Asked to message Sam, it replies that there is a Sam Jones and a Sam Lee, and asks which one should get it"></td>
     <td width="33%" align="center"><img src="assets/readme/ask.png" width="270" alt="A question: Press Send? It shows the app, who the message is for and its exact words, with No and Allow"></td>
-    <td width="33%" align="center"><img src="assets/readme/phone.png" width="270" alt="A question passed on from the phone: OK to press Send SMS? With the text of the message, No and Allow"></td>
+    <td width="33%" align="center"><img src="assets/readme/phone.png" width="270" alt="A question passed on from the phone: send this to Morgan Reed? With the text of the message, No and Allow"></td>
   </tr>
   <tr>
     <td valign="top"><b>It asks when it isn't sure</b><br>Two people called Sam? It asks which one before it types a word.</td>
@@ -69,7 +74,6 @@ integration.
 
 - **Type or talk.** You don't need a microphone. With one, press Ctrl+M and speak.
 - **Out of your way.** Where an app allows it, buttons are pressed without moving your mouse.
-- **One line at the top of your screen.** It opens downwards for a question or an answer, and closes again when you carry on.
 - **At home on Omarchy.** It follows your theme and light or dark, as they change.
 - **From a script.** `fingerless run "open the calculator"` works from a terminal or a keybinding.
 

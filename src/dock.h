@@ -39,11 +39,12 @@ signals:
     void changed();
 
 private:
-    void ask(const QStringList &arguments, std::function<void(const QByteArray &)> done);
+    void ask(const QStringList &arguments, std::function<void(const QByteArray &)> done, int patience = 2000);
     void move(const QPoint &to, bool relative, std::function<void()> done = {});
     void shift();
 
     QString m_hyprctl;
+    std::optional<Place> m_place; // where it opened last
     int m_rounding;
     int m_shift = 0; // still to be moved
     bool m_shifting = false;

@@ -1309,6 +1309,32 @@ private slots:
         QTRY_COMPARE(calls(now.path()).count("relative = true"), 2);
         QVERIFY(calls(now.path()).contains("x = 0, y = 50, relative = true, window = '" + window + "'"));
         QVERIFY(calls(now.path()).contains("x = 0, y = 20, relative = true"));
+        // Hyprland forgets the rule when its configuration is reloaded, so every opening gives it again.
+        open = false;
+        dock.prepare([&] { open = true; });
+        QTRY_VERIFY(open);
+        QCOMPARE(calls(now.path()).count("hl.window_rule"), 2);
+
+        // One too busy to answer at once still gets the move, only later.
+        QTemporaryDir busy;
+        const QString late = hyprctl(busy.path(), "ok");
+        QFile script(late);
+        QVERIFY(script.open(QIODevice::ReadOnly));
+        const QByteArray body = script.readAll().replace("#!/bin/bash\n", "#!/bin/bash\nsleep 0.8\n");
+        script.close();
+        QVERIFY(write(late, body));
+        Dock slow(nullptr, late);
+        slow.grew(100);
+        QTRY_VERIFY(calls(busy.path()).contains("y = 50, relative = true"));
+        // Too busy to say where its screens are, it is taken to have the same ones as last time.
+        open = false;
+        slow.prepare([&] { open = true; });
+        QTRY_VERIFY(open);
+        QVERIFY(write(late, QByteArray(body).replace("then echo", "then sleep 9; echo")));
+        open = false;
+        slow.prepare([&] { open = true; });
+        QTRY_VERIFY(open);
+        QCOMPARE(calls(busy.path()).count("move = '720 34'"), 2);
 
         QTemporaryDir before;
         Dock old(nullptr, hyprctl(before.path(), "error"));

@@ -11,6 +11,8 @@
 namespace {
 
 constexpr int roundness = 28, gap = 8;
+// The window waits for its place, but not for long. A move that is given up on leaves it in the wrong one, so that gets longer.
+constexpr int unhurried = 10000;
 
 } // namespace
 
@@ -23,7 +25,7 @@ Dock::Dock(QObject *parent, const QString &hyprctl)
       m_rounding(m_hyprctl.isEmpty() ? roundness : -1) {}
 
 // Nothing comes back when hyprctl couldn't be run or took too long.
-void Dock::ask(const QStringList &arguments, std::function<void(const QByteArray &)> done) {
+void Dock::ask(const QStringList &arguments, std::function<void(const QByteArray &)> done, int patience) {
     auto *process = new QProcess(this);
     connect(process, &QProcess::finished, this, [process, done] {
         process->deleteLater();
@@ -35,7 +37,7 @@ void Dock::ask(const QStringList &arguments, std::function<void(const QByteArray
         process->deleteLater();
         done({});
     });
-    QTimer::singleShot(500, process, &QProcess::kill);
+    QTimer::singleShot(patience, process, &QProcess::kill);
     process->start(m_hyprctl, arguments);
 }
 
@@ -58,19 +60,21 @@ void Dock::prepare(std::function<void()> open) {
     if (m_hyprctl.isEmpty())
         return open();
     ask({"-j", "monitors"}, [this, open](const QByteArray &reply) {
-        const auto spot = place(QJsonDocument::fromJson(reply).array());
+        // Too busy to say, it most likely still has the screen it had.
+        const auto spot = reply.isEmpty() ? m_place : place(QJsonDocument::fromJson(reply).array());
         if (!spot)
             return open();
+        m_place = spot;
         // A rule for this window alone, so it opens in its place instead of jumping there. It is kept in memory
-        // only, and a reload of the configuration drops it along with the variable that says it was made.
-        const QString at = QString("%1 %2").arg(spot->local.x()).arg(spot->local.y());
-        const QString rule = QString("if fingerless_dock ~= '%1' then "
-                                     "hl.window_rule({ name = 'fingerless-dock', match = { class = '^fingerless$' }, float = true, "
-                                     "move = '%1', rounding = %2, border_size = 0, animation = 'slide top' }) "
-                                     "fingerless_dock = '%1' end").arg(at).arg(roundness);
+        // only. A reload of the configuration drops it without a word, so it is given again every time.
+        // The block keeps the answer to "ok", where a bare call would be answered with the rule.
+        const QString rule = QString("do hl.window_rule({ name = 'fingerless-dock', match = { class = '^fingerless$' }, float = true, "
+                                     "move = '%1 %2', rounding = %3, border_size = 0, animation = 'slide top' }) end")
+                                 .arg(spot->local.x()).arg(spot->local.y()).arg(roundness);
         ask({"eval", rule}, [this, open, spot](const QByteArray &answer) {
             const bool agreed = answer == "ok";
-            if (const int rounding = agreed ? roundness : -1; rounding != m_rounding) {
+            // No answer in time says nothing about what it can do.
+            if (const int rounding = agreed ? roundness : answer.isEmpty() ? m_rounding : -1; rounding != m_rounding) {
                 m_rounding = rounding;
                 emit changed();
             }
@@ -90,11 +94,11 @@ void Dock::move(const QPoint &to, bool relative, std::function<void()> done) {
                 if (done)
                     done();
             };
-            if (reply == "ok")
+            if (reply == "ok" || reply.isEmpty())
                 return finish({});
             // How Hyprland was told before its configuration moved to Lua.
-            ask({"dispatch", "movewindowpixel", QString("%1%2 %3,%4").arg(relative ? "" : "exact ").arg(to.x()).arg(to.y()).arg(window)}, finish);
-        });
+            ask({"dispatch", "movewindowpixel", QString("%1%2 %3,%4").arg(relative ? "" : "exact ").arg(to.x()).arg(to.y()).arg(window)}, finish, unhurried);
+        }, unhurried);
 }
 
 void Dock::grew(int by) {
