@@ -82,7 +82,7 @@ Key key(const QString &combo, const QString &windowClass) {
     // In a terminal every other combination can mean anything at all.
     if (terminal(windowClass))
         return result;
-    if (last == "f5" && plain)
+    if ((last == "f5" || last == "f2") && plain) // reload, and rename, which only Enter carries out
         result.harmless = true;
     if (moves.contains(last))
         result.harmless = !mods.contains("alt") || last == "left" || last == "right";

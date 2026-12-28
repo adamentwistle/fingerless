@@ -226,7 +226,7 @@ void Agent::execute(const QJsonArray &calls, int index, QJsonArray results) {
         perform(call["name"].toString(), call["input"].toObject(), live([this, calls, index, results, call](const Outcome &outcome) mutable {
             qCDebug(steps).noquote() << call["name"].toString() << QJsonDocument(call["input"].toObject()).toJson(QJsonDocument::Compact)
                                      << (outcome.failed ? "FAILED" : "ok") << outcome.text.left(1500);
-            results << QJsonObject{{"type", "tool_result"}, {"tool_use_id", call["id"]}, {"is_error", outcome.failed}, {"content", shown(outcome)}};
+            results << QJsonObject{{"type", "tool_result"}, {"tool_use_id", call["id"]}, {"is_error", outcome.failed && outcome.image.isEmpty()}, {"content", shown(outcome)}}; // The model's side refuses a picture in an error.
             if (outcome.failed) {
                 for (int i = index + 1; i < calls.size(); ++i)
                     results << QJsonObject{{"type", "tool_result"},

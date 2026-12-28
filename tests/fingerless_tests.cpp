@@ -445,7 +445,7 @@ private slots:
     void keysThatCommit() {
         for (const char *keys : {"enter", "Return", "ctrl+enter", "space", "KP_Enter"})
             QVERIFY2(Safety::key(keys, "slack").enter, keys);
-        for (const char *keys : {"esc", "Tab", "shift+tab", "ctrl+c", "ctrl+l", "pgdn", "ctrl+shift+left"})
+        for (const char *keys : {"esc", "Tab", "shift+tab", "f2", "ctrl+c", "ctrl+l", "pgdn", "ctrl+shift+left"})
             QVERIFY2(Safety::key(keys, "slack").harmless, keys);
         for (const char *keys : {"delete", "ctrl+w", "ctrl+j", "ctrl+m", "e", "ctrl+d", "alt+f4", "ctrl+s", "ctrl+shift+delete"})
             QVERIFY2(!Safety::key(keys, "slack").harmless && !Safety::key(keys, "slack").enter, keys);
