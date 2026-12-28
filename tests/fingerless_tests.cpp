@@ -773,6 +773,30 @@ private slots:
         QCOMPARE(desk.hands.done.last().second["name"].toString(), QString("Archive"));
     }
 
+    void anAnswerCanGoByTheLastList() {
+        Desk desk;
+        desk.hands.controls = {control("push button", "Sam Jones"), control("push button", "Sam Lee")};
+        desk.brain.steps = {{"read_window", {{"window", "0xslack"}}}};
+        desk.agent.start("open Sam's chat");
+        QTRY_COMPARE(desk.answer(), QString("All done."));
+        desk.brain.steps = {{"press", {{"element", 2}}}};
+        desk.agent.start("Lee");
+        QTRY_COMPARE(desk.answer(), QString("All done."));
+        QCOMPARE(desk.hands.done.last().second["name"].toString(), QString("Sam Lee"));
+
+        // If it has gone by then, nothing else is pressed instead.
+        desk.hands.done.clear();
+        desk.brain.steps = {{"read_window", {{"window", "0xslack"}}}};
+        desk.agent.start("again");
+        QTRY_COMPARE(desk.answer(), QString("All done."));
+        desk.hands.controls = {control("push button", "Sam Jones")};
+        desk.brain.steps = {{"press", {{"element", 6}}}};
+        desk.agent.start("Lee");
+        QTRY_COMPARE(desk.answer(), QString("All done."));
+        QVERIFY(desk.hands.done.isEmpty());
+        QVERIFY(desk.brain.told().contains("no longer there"));
+    }
+
     void noMeansNo() {
         Desk desk;
         desk.hands.controls = {control("push button", "Delete")};

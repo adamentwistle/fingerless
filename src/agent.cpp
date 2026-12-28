@@ -81,7 +81,6 @@ bool Agent::start(const QString &command, bool fromPhone) {
     ++m_run;
     m_busy = true;
     m_steps = 0;
-    forgetElements();
     m_picture.reset();
     m_moved.reset();
     m_listed.clear();
@@ -99,6 +98,9 @@ bool Agent::start(const QString &command, bool fromPhone) {
     emit changed();
     if (m_lastUsed.isValid() && m_lastUsed.secsTo(QDateTime::currentDateTime()) > kRemembers)
         m_messages = {};
+    // In a conversation, “that one” can mean something from the last list, and press looks for it afresh.
+    if (m_messages.isEmpty())
+        forgetElements();
     m_hands->locked(live([this, command](bool locked) {
         if (locked)
             return finish(tr("This computer is locked. Unlock it first."));
