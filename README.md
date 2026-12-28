@@ -137,6 +137,7 @@ A command from the phone can use the computer, but can't use it to reach back in
 | Key | Does |
 |---|---|
 | **Enter** | Run the command |
+| **Up**, **Down** | Go through earlier commands |
 | **Ctrl+M** | Speak, then again when done |
 | **Ctrl+Enter** | Allow what it asks |
 | **Esc** | Say no, stop, or close |
@@ -161,10 +162,13 @@ flowchart LR
     C -- "Finished" --> G["Tell you"]
 ```
 
-It reads windows through Linux's accessibility support, the same way a screen reader does. It turns that support on when you give
-it a command, and it stays on until you log out. You can switch this off in Settings under **Reading apps**. Slack and similar
+It reads windows through Linux's accessibility support, the same way a screen reader does. It turns that support on when you open
+its window or give it a command, and it stays on until you log out. You can switch this off in Settings under **Reading apps**. Slack and similar
 apps only list their controls if Fingerless opened them. When an app lists nothing, it works from a picture of the window instead,
 which is slower and less certain. Before it clicks on a picture, it checks that the spot still looks the same.
+
+If your command names an open window or points at one ("this page", "the open chat"), it reads that window straight away to save
+time. It doesn't read the others.
 
 ## Privacy and safety
 
@@ -181,7 +185,7 @@ These always need your yes. The rules are in the program, not left to the AI, so
 still can't get past them:
 
 - Pressing anything whose name says it sends, posts, pays, runs or deletes.
-- Pressing Enter, except in a search box or a browser's address bar. In a terminal, always.
+- Pressing Enter, except in a calculator, a search box or a browser's address bar. In a terminal, always.
 - Typing a new line, any unusual key combination, and closing a window.
 - Clicking something unnamed in a window with text it typed and hasn't sent.
 
