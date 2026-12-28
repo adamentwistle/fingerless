@@ -682,16 +682,18 @@ void Agent::openFolder(const QJsonObject &input, Done done) {
 
 // Hands something to whatever program is set to open it, and shows the window that took it.
 void Agent::openWith(const QString &target, const QString &note, const QString &title, Done done) {
-    windows([=, this](const QJsonArray &open, const QString &) {
+    windows([=, this](const QJsonArray &open, const QString &active) {
         QHash<QString, QString> before;
         for (const auto &window : open)
             before[window.toObject()["address"].toString()] = window.toObject()["title"].toString();
         if (!QProcess::startDetached("xdg-open", {target}))
             return done(bad("xdg-open couldn't be started."));
         findOpened(before, title, 0, [=, this](const QString &window) {
+            // Another tab could have changed its title meanwhile, so an old window only counts if it is in front.
+            const bool certain = !window.isEmpty() && (!before.contains(window) || !title.isEmpty() || window == active);
             report(window.isEmpty() ? note + ". Find its window below." : note + ", in " + window + ".", window, [=](const Outcome &seen) {
                 Outcome all = seen;
-                all.sure = !window.isEmpty();
+                all.sure = certain;
                 done(all);
             });
         });
@@ -1019,7 +1021,10 @@ void Agent::point(const QJsonObject &input, bool scroll, Done done) {
             // Unnamed and next to unsent text is where Send lives.
             const bool needed = input["commits"].toBool() || Safety::riskyLabel(label) || Safety::riskyLabel(input["what"].toString())
                                 || (name.isEmpty() && !m_typed.value(picture.window).isEmpty());
-            approve(window, tr("Click “%1”?").arg(shorten(label, 60)), input["purpose"].toString(), needed, done, act);
+            const QString what = input["what"].toString().simplified();
+            // The nearest thing with a name may only be the neighbour of what the model means.
+            const bool same = name.isEmpty() || what.isEmpty() || what.contains(name, Qt::CaseInsensitive) || name.contains(what, Qt::CaseInsensitive);
+            approve(window, same ? tr("Click “%1”?").arg(shorten(label, 60)) : tr("Click what looks like “%1”, at or beside “%2”?").arg(shorten(what, 40), shorten(name, 40)), input["purpose"].toString(), needed, done, act);
         }));
     });
 }

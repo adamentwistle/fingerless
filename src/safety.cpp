@@ -11,7 +11,7 @@ bool riskyLabel(const QString &label) {
         "\\b(send|reply|post|publish|tweet|share|pay|buy|purchase|order|checkout|check out|book|subscribe|transfer|"
         "donate|delete|remove|erase|trash|discard|uninstall|reset|format|block|call|confirm|submit|install|sign out|"
         "log out|allow|grant|authori[sz]e|approve|merge|deploy|push|commit|run|execute|empty|shut down|power off|"
-        "restart|reboot|don't save|overwrite|replace)\\b",
+        "restart|reboot|don't save|overwrite|replace|rename)\\b",
         QRegularExpression::CaseInsensitiveOption);
     // A long label is content (a message, an article), not a button's name.
     return label.size() <= 60 && risky.match(label).hasMatch();
