@@ -60,7 +60,7 @@ Flickable {
             objectName: "provider"
             Layout.fillWidth: true
             model: ["Anthropic", "OpenRouter", qsTr("My own server")]
-            Material.roundedScale: theme.radius
+            Material.roundedScale: dock.rounding < 0 ? theme.radius : 14
         }
         TextField {
             id: server
@@ -144,7 +144,7 @@ Flickable {
             Layout.fillWidth: true
             visible: backend.pairingCode !== ""
             implicitHeight: codes.implicitHeight + 28
-            radius: theme.radius
+            radius: dock.rounding < 0 ? theme.radius : 14
             color: Qt.alpha(theme.accent, 0.14)
             ColumnLayout {
                 id: codes

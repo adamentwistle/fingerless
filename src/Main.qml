@@ -3,19 +3,23 @@ import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
 
+// A small dock at the top of the screen: one line, which opens downwards when
+// there is something to show and closes again when there isn't.
 ApplicationWindow {
     id: win
-    // One fixed size, which Hyprland takes as a sign to float the window
-    // instead of tiling it among the ones it works on.
+    // The least and the most it may be are always the same, which Hyprland takes
+    // as a sign to float the window instead of tiling it among the ones it works on.
     width: 480
-    height: 640
+    height: 60
     minimumWidth: 480
     maximumWidth: 480
-    minimumHeight: 640
-    maximumHeight: 640
+    minimumHeight: 60
+    maximumHeight: 60
     visible: false
     title: "Fingerless"
-    color: theme.background
+    color: "transparent"
+    // Where the desktop leaves title bars to the app, Qt would draw one.
+    flags: Qt.Window | Qt.FramelessWindowHint
 
     Material.theme: theme.light ? Material.Light : Material.Dark
     Material.accent: theme.accent
@@ -24,8 +28,46 @@ ApplicationWindow {
 
     readonly property bool rightToLeft: Qt.application.layoutDirection === Qt.RightToLeft
     readonly property color quiet: Qt.alpha(theme.foreground, 0.62)
+    readonly property real corner: dock.rounding < 0 ? theme.radius : dock.rounding
     readonly property bool asking: backend.question.id !== undefined
+    readonly property bool hearing: backend.listening || backend.hearing
     property bool settings: false
+    property bool earlier: false // whether everything said before shows too, or only the last answer
+
+    // What shows below the line, if anything.
+    readonly property string showing: asking ? "question"
+                                      : settings ? "settings"
+                                      : backend.busy && backend.saying === "" || hearing ? ""
+                                      : backend.log.length > 0 ? "answer"
+                                      : !backend.hasKey ? "welcome" : ""
+    readonly property real below: showing === "question" ? card.implicitHeight + 14
+                                  : showing === "settings" ? 480
+                                  : showing === "answer" ? Math.min(list.contentHeight, 380) + foot.height + 28
+                                  : showing === "welcome" ? welcome.implicitHeight + 20 : 0
+    // Even, so half of any change is a whole pixel.
+    readonly property int wanted: 2 * Math.ceil(Math.max(line.height + (note.visible ? note.height : 0) + below,
+                                                         help.visible ? help.implicitHeight + 24 : 0) / 2)
+    // What was last asked for. The height itself can lag behind while the desktop catches up.
+    property int fitted: 60
+    onWantedChanged: Qt.callLater(fit)
+    Component.onCompleted: fit()
+    function fit() {
+        const by = wanted - fitted
+        if (by === 0)
+            return
+        // The least may never be more than the most, not even in between.
+        if (by > 0) {
+            maximumHeight = wanted
+            minimumHeight = wanted
+        } else {
+            minimumHeight = wanted
+            maximumHeight = wanted
+        }
+        height = wanted
+        fitted = wanted
+        if (visible)
+            dock.grew(by)
+    }
 
     // What was asked before, the last one last, for the Up key. It goes when the app does.
     property var past: []
@@ -37,6 +79,7 @@ ApplicationWindow {
             return
         const asked = command.text.trim()
         if (backend.run(command.text)) {
+            earlier = false
             past = past.filter(one => one !== asked).concat([asked]).slice(-50)
             back = 0
             command.text = ""
@@ -62,6 +105,11 @@ ApplicationWindow {
         unfolded = now
     }
 
+    function startFresh() {
+        earlier = false
+        backend.startFresh()
+    }
+
     // Qt.exit, because Qt.quit asks the window to close first, which may only
     // hide it.
     function leave() {
@@ -78,21 +126,14 @@ ApplicationWindow {
             command.forceActiveFocus()
     }
 
-    // How long the command has been going, and a slow pulse while it does. Neither runs out of sight.
+    // How long the command has been going. It doesn't run out of sight.
     property int seconds: 0
-    property real pulse: 1
     Timer {
         interval: 500
         repeat: true
         triggeredOnStart: true
         running: backend.busy && win.visible
         onTriggered: win.seconds = Math.max(0, Date.now() / 1000 - backend.log[backend.log.length - 1].began)
-    }
-    SequentialAnimation on pulse {
-        running: backend.busy && !win.asking && win.visible
-        loops: Animation.Infinite
-        NumberAnimation { to: 0; duration: 600; easing.type: Easing.InOutSine }
-        NumberAnimation { to: 1; duration: 600; easing.type: Easing.InOutSine }
     }
 
     onClosing: close => { close.accepted = false; leave() }
@@ -107,7 +148,7 @@ ApplicationWindow {
     Shortcut { sequences: ["F1", "Ctrl+?"]; onActivated: help.opened ? help.close() : help.open() }
     Shortcut { sequence: "Ctrl+Q"; onActivated: Qt.exit(0) }
     Shortcut { sequence: "Ctrl+W"; onActivated: win.leave() }
-    Shortcut { sequence: "Ctrl+N"; enabled: !backend.busy; onActivated: backend.startFresh() }
+    Shortcut { sequence: "Ctrl+N"; enabled: !backend.busy; onActivated: win.startFresh() }
     Shortcut { sequence: "Ctrl+M"; enabled: !win.asking; onActivated: backend.toggleListening() }
     Shortcut { sequence: "Ctrl+,"; onActivated: win.showSettings(!win.settings) }
     // Never plain Enter: someone typing elsewhere would agree by accident.
@@ -129,398 +170,379 @@ ApplicationWindow {
         }
     }
 
+    Rectangle {
+        objectName: "dock"
+        anchors.fill: parent
+        radius: win.corner
+        color: theme.background
+        border.color: win.asking || backend.listening ? theme.accent : Qt.alpha(theme.foreground, 0.14)
+        Behavior on border.color { ColorAnimation { duration: 180 } }
+    }
+
     Item {
         anchors.fill: parent
         LayoutMirroring.enabled: win.rightToLeft
         LayoutMirroring.childrenInherit: true
 
-        ColumnLayout {
-            anchors.fill: parent
-            spacing: 0
-
-            RowLayout {
+        RowLayout {
+            id: line
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.leftMargin: 18
+            anchors.rightMargin: 12
+            height: 60
+            spacing: 6
+            Hand {
+                Layout.rightMargin: 8
+                implicitWidth: 28
+                ink: theme.foreground
+                working: backend.busy && !win.asking
+                listening: backend.listening
+            }
+            TextField {
+                id: command
+                objectName: "command"
                 Layout.fillWidth: true
-                Layout.margins: 16
-                Layout.bottomMargin: 10
-                spacing: 12
-                Hand {
-                    implicitWidth: 30
-                    ink: theme.foreground
-                    working: backend.busy && !win.asking
-                    listening: backend.listening
-                }
-                ColumnLayout {
-                    Layout.fillWidth: true
-                    spacing: 0
-                    Label { Layout.fillWidth: true; text: win.settings ? qsTr("Settings") : "Fingerless"; font.pixelSize: 16; font.weight: Font.DemiBold }
+                visible: !win.settings && !backend.busy && !win.hearing
+                focus: true
+                maximumLength: 4000
+                implicitHeight: 44
+                leftPadding: 0
+                rightPadding: 0
+                topPadding: 0
+                bottomPadding: 0
+                verticalAlignment: TextInput.AlignVCenter
+                font.pixelSize: 16
+                Accessible.name: qsTr("Tell me what to do")
+                background: Item {
+                    // Material's own floats up into a label, which a line this plain doesn't need.
                     Label {
-                        Layout.fillWidth: true
-                        visible: backend.phoneName !== ""
-                        text: qsTr("Paired with %1").arg(backend.phoneName)
+                        anchors.fill: parent
+                        visible: command.text === "" && command.preeditText === ""
+                        verticalAlignment: Text.AlignVCenter
+                        text: qsTr("Tell me what to do")
                         color: win.quiet
-                        font.pixelSize: 12
+                        font.pixelSize: 16
                         elide: Text.ElideRight
                     }
                 }
+                onAccepted: win.submit()
+                onTextEdited: win.back = 0
+                Keys.onUpPressed: win.recall(1)
+                Keys.onDownPressed: win.recall(-1)
+            }
+            // What it is doing takes the command's place while it can't take another.
+            ColumnLayout {
+                Layout.fillWidth: true
+                visible: !command.visible
+                spacing: 1
+                Label {
+                    Layout.fillWidth: true
+                    visible: backend.busy && !win.settings
+                    text: backend.busy ? backend.log[backend.log.length - 1].command : ""
+                    textFormat: Text.PlainText
+                    color: win.quiet
+                    font.pixelSize: 12
+                    elide: Text.ElideRight
+                }
+                Label {
+                    objectName: "status"
+                    Layout.fillWidth: true
+                    text: win.settings && !win.asking ? qsTr("Settings")
+                          : backend.listening ? qsTr("Listening…")
+                          : backend.hearing ? qsTr("Working out what you said…")
+                          : win.asking ? qsTr("Waiting for you")
+                          : backend.busy ? backend.log[backend.log.length - 1].step : ""
+                    textFormat: Text.PlainText
+                    font.pixelSize: 15
+                    font.weight: Font.Medium
+                    elide: Text.ElideRight
+                }
+            }
+            Label {
+                visible: backend.busy && !win.asking && !win.settings && win.seconds > 2
+                Layout.rightMargin: 4
+                text: qsTr("%1 s").arg(win.seconds)
+                color: win.quiet
+                font.pixelSize: 12
+                font.features: { "tnum": 1 }
+            }
+            Glyph {
+                objectName: "speak"
+                visible: !win.settings && !win.asking && backend.canListen && backend.hasKey && !backend.busy && (command.text === "" || backend.listening)
+                enabled: !backend.hearing
+                main: backend.listening
+                text: backend.listening ? qsTr("Done") : qsTr("Speak")
+                drawing: backend.listening ? "M5 12.5 L10 17.5 L19 7.5" : "M12 3 A3 3 0 0 1 15 6 V11 A3 3 0 0 1 9 11 V6 A3 3 0 0 1 12 3 Z M5.5 11 A6.5 6.5 0 0 0 18.5 11 M12 17.5 V21"
+                onClicked: backend.toggleListening()
+            }
+            Glyph {
+                objectName: "go"
+                visible: command.visible && command.text !== ""
+                main: true
+                text: qsTr("Go")
+                drawing: "M12 19 V5 M6 11 L12 5 L18 11"
+                onClicked: win.submit()
+            }
+            Glyph {
+                objectName: "stop"
+                visible: backend.busy && !win.asking
+                main: true
+                solid: true
+                text: qsTr("Stop")
+                drawing: "M8.5 6.5 H15.5 A2 2 0 0 1 17.5 8.5 V15.5 A2 2 0 0 1 15.5 17.5 H8.5 A2 2 0 0 1 6.5 15.5 V8.5 A2 2 0 0 1 8.5 6.5 Z"
+                onClicked: backend.stop()
+            }
+            Glyph {
+                objectName: "settingsButton"
+                visible: win.settings ? !win.asking : command.visible && command.text === ""
+                text: win.settings ? qsTr("Done") : qsTr("Settings")
+                drawing: win.settings ? "M6.5 6.5 L17.5 17.5 M17.5 6.5 L6.5 17.5" : "M4 8 H11 M17 8 H20 M14 5.5 A2.5 2.5 0 1 1 14 10.5 A2.5 2.5 0 1 1 14 5.5 M4 16 H7 M13 16 H20 M10 13.5 A2.5 2.5 0 1 1 10 18.5 A2.5 2.5 0 1 1 10 13.5"
+                onClicked: win.showSettings(!win.settings)
+            }
+        }
+
+        Label {
+            id: note
+            anchors.top: line.bottom
+            anchors.left: parent.left
+            anchors.right: parent.right
+            topPadding: 0
+            bottomPadding: 16
+            leftPadding: 20
+            rightPadding: 20
+            visible: !win.settings && !win.asking && text !== ""
+            text: backend.notice !== "" ? backend.notice : backend.hasKey || backend.log.length > 0 ? backend.missing : ""
+            textFormat: Text.PlainText
+            wrapMode: Text.Wrap
+            color: win.quiet
+            font.pixelSize: 13
+        }
+
+        Item {
+            id: answers
+            anchors.top: note.visible ? note.bottom : line.bottom
+            anchors.bottom: parent.bottom
+            anchors.left: parent.left
+            anchors.right: parent.right
+            visible: win.showing === "answer"
+            ListView {
+                id: list
+                objectName: "list"
+                anchors.fill: parent
+                anchors.leftMargin: 20
+                anchors.rightMargin: 20
+                anchors.bottomMargin: foot.height + 28
+                clip: true
+                spacing: 20
+                cacheBuffer: 2000
+                model: win.earlier ? backend.log : backend.log.slice(-1)
+                boundsBehavior: Flickable.StopAtBounds
+                ScrollBar.vertical: ScrollBar { id: bar; parent: answers; x: win.rightToLeft ? 4 : answers.width - width - 4; height: list.height }
+                // Keeps to the end as an answer grows, unless the user has scrolled up to read something.
+                property bool following: true
+                onContentYChanged: if (moving || bar.pressed) following = atYEnd
+                onCountChanged: { following = true; Qt.callLater(positionViewAtEnd) }
+                onContentHeightChanged: if (following) Qt.callLater(positionViewAtEnd)
+                onHeightChanged: if (following) Qt.callLater(positionViewAtEnd)
+                delegate: Exchange {
+                    required property var modelData
+                    readonly property string key: modelData.began + "/" + modelData.command
+                    width: ListView.view.width
+                    exchange: modelData
+                    saying: backend.saying
+                    open: win.unfolded[key] === true
+                    onFolded: win.fold(key)
+                }
+            }
+            RowLayout {
+                id: foot
+                anchors.bottom: parent.bottom
+                anchors.right: parent.right
+                anchors.left: parent.left
+                anchors.leftMargin: 20
+                anchors.rightMargin: 20
+                anchors.bottomMargin: 16
+                height: visible ? 32 : 0
+                visible: !backend.busy
+                spacing: 6
                 Choice {
-                    visible: !win.settings && backend.log.length > 0
-                    enabled: !backend.busy
+                    objectName: "earlier"
+                    visible: backend.log.length > 1
+                    implicitHeight: 32
+                    text: win.earlier ? qsTr("Hide earlier") : qsTr("Show earlier")
+                    focusPolicy: Qt.NoFocus
+                    onClicked: win.earlier = !win.earlier
+                }
+                Item { Layout.fillWidth: true }
+                Choice {
+                    objectName: "new"
+                    implicitHeight: 32
                     text: qsTr("New")
                     focusPolicy: Qt.NoFocus
-                    onClicked: backend.startFresh()
-                }
-                Choice {
-                    objectName: "settingsButton"
-                    text: win.settings ? qsTr("Done") : qsTr("Settings")
-                    focusPolicy: Qt.NoFocus
-                    onClicked: win.showSettings(!win.settings)
+                    onClicked: win.startFresh()
                 }
             }
+        }
 
-            StackLayout {
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                currentIndex: win.settings ? 1 : 0
-
-                Item {
-                    ListView {
-                        id: list
-                        objectName: "list"
-                        anchors.fill: parent
-                        anchors.leftMargin: 16
-                        anchors.rightMargin: 16
-                        clip: true
-                        spacing: 18
-                        model: backend.log
-                        boundsBehavior: Flickable.StopAtBounds
-                        ScrollBar.vertical: ScrollBar { id: bar }
-                        // Keeps to the end as an answer grows, unless the user has scrolled up to read something.
-                        property bool following: true
-                        onContentYChanged: if (moving || bar.pressed) following = atYEnd
-                        onCountChanged: { following = true; Qt.callLater(positionViewAtEnd) }
-                        onContentHeightChanged: if (following) Qt.callLater(positionViewAtEnd)
-                        delegate: ColumnLayout {
-                            id: entry
-                            required property var modelData
-                            required property int index
-                            readonly property string key: modelData.began + "/" + modelData.command
-                            readonly property bool open: win.unfolded[key] === true
-                            readonly property string answer: modelData.answer !== "" ? modelData.answer : backend.saying
-                            width: ListView.view.width
-                            spacing: 8
-                            Label {
-                                visible: entry.modelData.fromPhone
-                                Layout.alignment: Qt.AlignRight
-                                text: qsTr("From your phone")
-                                color: win.quiet
-                                font.pixelSize: 11
-                            }
-                            Label {
-                                Layout.alignment: Qt.AlignRight
-                                Layout.maximumWidth: entry.width * 0.86
-                                text: entry.modelData.command
-                                textFormat: Text.PlainText
-                                wrapMode: Text.Wrap
-                                font.pixelSize: 14
-                                padding: 11
-                                leftPadding: 14
-                                rightPadding: 14
-                                background: Rectangle { radius: Math.max(theme.radius, 0); color: Qt.alpha(theme.foreground, 0.09) }
-                            }
-                            RowLayout {
-                                Layout.fillWidth: true
-                                visible: entry.answer === ""
-                                spacing: 10
-                                Rectangle {
-                                    implicitWidth: 7
-                                    implicitHeight: 7
-                                    radius: 3.5
-                                    color: theme.accent
-                                    opacity: win.asking ? 1 : 0.35 + 0.65 * win.pulse
-                                }
-                                Label {
-                                    Layout.fillWidth: true
-                                    text: win.asking ? qsTr("Waiting for you") : entry.modelData.step
-                                    textFormat: Text.PlainText
-                                    color: win.quiet
-                                    font.pixelSize: 14
-                                    elide: Text.ElideRight
-                                }
-                                Label {
-                                    visible: win.seconds > 2
-                                    text: qsTr("%1 s").arg(win.seconds)
-                                    color: win.quiet
-                                    font.pixelSize: 12
-                                    font.features: { "tnum": 1 }
-                                }
-                            }
-                            TextEdit {
-                                Layout.fillWidth: true
-                                visible: entry.answer !== ""
-                                text: entry.answer
-                                textFormat: TextEdit.PlainText
-                                readOnly: true
-                                selectByMouse: true
-                                activeFocusOnPress: false
-                                wrapMode: TextEdit.Wrap
-                                color: theme.foreground
-                                selectionColor: theme.accent
-                                selectedTextColor: theme.accentForeground
-                                font.pixelSize: 15
-                            }
-                            Label {
-                                id: summary
-                                objectName: "summary"
-                                visible: entry.modelData.answer !== "" && entry.modelData.steps.length > 0
-                                text: qsTr("%Ln steps", "", entry.modelData.steps.length) + "  ·  " + qsTr("%1 s").arg(entry.modelData.seconds) + (entry.open ? "  ▴" : "  ▾")
-                                color: over.hovered ? theme.foreground : win.quiet
-                                font.pixelSize: 11
-                                HoverHandler { id: over; cursorShape: Qt.PointingHandCursor }
-                                TapHandler { onTapped: win.fold(entry.key) }
-                            }
-                            Repeater {
-                                model: entry.open && summary.visible ? entry.modelData.steps : []
-                                delegate: Label {
-                                    required property string modelData
-                                    required property int index
-                                    Layout.fillWidth: true
-                                    Layout.topMargin: index === 0 ? 0 : -3
-                                    text: (index + 1) + ".  " + modelData
-                                    textFormat: Text.PlainText
-                                    color: win.quiet
-                                    font.pixelSize: 12
-                                    elide: Text.ElideRight
-                                }
-                            }
-                        }
-                    }
-
-                    ColumnLayout {
-                        anchors.centerIn: parent
-                        width: parent.width - 56
-                        visible: list.count === 0
-                        spacing: 10
-                        Hand {
-                            Layout.alignment: Qt.AlignHCenter
-                            Layout.bottomMargin: 14
-                            implicitWidth: 92
-                            ink: theme.foreground
-                            listening: backend.listening
-                        }
-                        Label {
-                            Layout.fillWidth: true
-                            horizontalAlignment: Text.AlignHCenter
-                            text: qsTr("What should I do?")
-                            font.pixelSize: 24
-                            font.weight: Font.DemiBold
-                        }
-                        Label {
-                            Layout.fillWidth: true
-                            Layout.bottomMargin: 10
-                            horizontalAlignment: Text.AlignHCenter
-                            wrapMode: Text.Wrap
-                            text: qsTr("I can use any app on this computer. I ask before sending, buying, running or deleting anything.")
-                            color: win.quiet
-                            font.pixelSize: 13
-                        }
-                        Choice {
-                            objectName: "setUp"
-                            visible: !backend.hasKey
-                            Layout.alignment: Qt.AlignHCenter
-                            main: true
-                            text: qsTr("Add an AI connection")
-                            onClicked: win.showSettings(true)
-                        }
-                        Repeater {
-                            model: !backend.hasKey ? [] : backend.phoneName === ""
-                                   ? [qsTr("Open the calculator and work out 18% of 240"), qsTr("Find a pancake recipe and show it to me")]
-                                   : [qsTr("Text someone the link I have open"), qsTr("What did I miss on my phone?")]
-                            delegate: Choice {
-                                required property string modelData
-                                Layout.fillWidth: true
-                                text: modelData
-                                focusPolicy: Qt.NoFocus
-                                onClicked: { command.text = modelData; command.forceActiveFocus() }
-                            }
-                        }
-                    }
-                }
-
-                SettingsPage { id: page }
-            }
-
-            // The question takes the command line's place until it is answered.
-            Rectangle {
-                id: card
-                objectName: "card"
-                Layout.fillWidth: true
-                Layout.margins: 12
-                visible: win.asking
-                implicitHeight: ask.implicitHeight + 32
-                radius: theme.radius
-                color: Qt.alpha(theme.accent, 0.12)
-                border.color: theme.accent
-                // A click or key meant for something else mustn't land on Allow.
-                property bool ready: false
-                readonly property var asked: backend.question.id
-                onAskedChanged: { ready = false; if (asked !== undefined) settle.restart() }
-                Timer { id: settle; interval: 700; onTriggered: card.ready = true }
-
-                ColumnLayout {
-                    id: ask
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.top: parent.top
-                    anchors.margins: 16
-                    spacing: 10
-                    Label {
-                        objectName: "questionTitle"
-                        Layout.fillWidth: true
-                        text: backend.question.title || ""
-                        textFormat: Text.PlainText
-                        wrapMode: Text.Wrap
-                        font.pixelSize: 16
-                        font.weight: Font.DemiBold
-                    }
-                    ScrollView {
-                        id: scroller
-                        Layout.fillWidth: true
-                        Layout.maximumHeight: 220
-                        contentWidth: availableWidth
-                        Column {
-                            width: scroller.availableWidth
-                            spacing: 8
-                            Label {
-                                width: parent.width
-                                readonly property var parts: [backend.question.where, backend.question.why].filter(part => part)
-                                text: parts.length > 0 ? parts.join("\n") : backend.question.detail || ""
-                                textFormat: Text.PlainText
-                                wrapMode: Text.Wrap
-                                font.pixelSize: 14
-                                lineHeight: 1.15
-                                opacity: 0.8
-                            }
-                            // The exact words that are there, set apart from what the model says about them.
-                            Label {
-                                objectName: "questionWords"
-                                width: parent.width
-                                visible: text !== ""
-                                text: backend.question.words || ""
-                                textFormat: Text.PlainText
-                                wrapMode: Text.Wrap
-                                font.pixelSize: 15
-                                padding: 10
-                                leftPadding: 13
-                                rightPadding: 13
-                                background: Rectangle { radius: theme.radius; color: Qt.alpha(theme.foreground, 0.1) }
-                            }
-                        }
-                    }
-                    RowLayout {
-                        Layout.fillWidth: true
-                        Layout.topMargin: 4
-                        spacing: 8
-                        Choice {
-                            objectName: "no"
-                            Layout.fillWidth: true
-                            Layout.preferredWidth: 1
-                            text: qsTr("No")
-                            keys: "Esc"
-                            focusPolicy: Qt.NoFocus
-                            onClicked: backend.answer(backend.question.id, false)
-                        }
-                        Choice {
-                            objectName: "yes"
-                            Layout.fillWidth: true
-                            Layout.preferredWidth: 1
-                            main: true
-                            enabled: card.ready
-                            text: backend.question.yes || ""
-                            keys: "Ctrl+Enter"
-                            focusPolicy: Qt.NoFocus
-                            onClicked: backend.answer(backend.question.id, true)
-                        }
-                    }
-                }
-            }
-
+        ColumnLayout {
+            id: welcome
+            anchors.top: note.visible ? note.bottom : line.bottom
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.leftMargin: 20
+            anchors.rightMargin: 20
+            visible: win.showing === "welcome"
+            spacing: 14
             Label {
                 Layout.fillWidth: true
-                Layout.leftMargin: 18
-                Layout.rightMargin: 18
-                Layout.topMargin: 6
-                visible: !win.settings && !win.asking && text !== ""
-                text: backend.listening ? qsTr("Listening. Press Ctrl+M or the button when you're done.")
-                      : backend.hearing ? qsTr("Working out what you said…")
-                      : backend.notice !== "" ? backend.notice
-                      : backend.hasKey || list.count > 0 ? backend.missing : ""
-                textFormat: Text.PlainText
                 wrapMode: Text.Wrap
+                text: qsTr("I can use any app on this computer. I ask before sending, buying, running or deleting anything.")
                 color: win.quiet
-                font.pixelSize: 13
+                font.pixelSize: 14
+                lineHeight: 1.15
             }
-
-            RowLayout {
+            Choice {
+                objectName: "setUp"
                 Layout.fillWidth: true
-                Layout.margins: 12
-                visible: !win.settings && !win.asking
-                spacing: 8
-                TextField {
-                    id: command
-                    objectName: "command"
+                main: true
+                text: qsTr("Add an AI connection")
+                onClicked: win.showSettings(true)
+            }
+        }
+
+        SettingsPage {
+            id: page
+            anchors.top: line.bottom
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: 12
+            anchors.left: parent.left
+            anchors.right: parent.right
+            visible: win.showing === "settings"
+        }
+
+        // The question opens below the line until it is answered.
+        Item {
+            id: card
+            objectName: "card"
+            anchors.top: note.visible ? note.bottom : line.bottom
+            anchors.left: parent.left
+            anchors.right: parent.right
+            visible: win.showing === "question"
+            implicitHeight: ask.implicitHeight + 8
+            // A click or key meant for something else mustn't land on Allow.
+            property bool ready: false
+            readonly property var asked: backend.question.id
+            onAskedChanged: { ready = false; if (asked !== undefined) settle.restart() }
+            Timer { id: settle; interval: 700; onTriggered: card.ready = true }
+
+            ColumnLayout {
+                id: ask
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.leftMargin: 20
+                anchors.rightMargin: 20
+                anchors.topMargin: 4
+                spacing: 10
+                Label {
+                    objectName: "questionTitle"
                     Layout.fillWidth: true
-                    focus: true
-                    maximumLength: 4000
-                    implicitHeight: 46
-                    leftPadding: 14
-                    rightPadding: 14
-                    topPadding: 0
-                    bottomPadding: 0
-                    verticalAlignment: TextInput.AlignVCenter
-                    font.pixelSize: 15
-                    Accessible.name: qsTr("Tell me what to do")
-                    background: Rectangle {
-                        radius: theme.radius
-                        color: Qt.alpha(theme.foreground, 0.06)
-                        border.width: command.activeFocus ? 2 : 1
-                        border.color: command.activeFocus ? theme.accent : Qt.alpha(theme.foreground, 0.2)
-                        // Material's own floats up into a label, which a line this plain doesn't need.
+                    text: backend.question.title || ""
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    font.pixelSize: 16
+                    font.weight: Font.DemiBold
+                }
+                ScrollView {
+                    id: scroller
+                    Layout.fillWidth: true
+                    Layout.maximumHeight: 220
+                    contentWidth: availableWidth
+                    Column {
+                        width: scroller.availableWidth
+                        spacing: 8
                         Label {
-                            anchors.fill: parent
-                            anchors.leftMargin: 14
-                            anchors.rightMargin: 14
-                            visible: command.text === "" && command.preeditText === ""
-                            verticalAlignment: Text.AlignVCenter
-                            text: win.past.length > 0 && !backend.busy ? qsTr("Tell me what to do, or press Up for the last one") : qsTr("Tell me what to do")
-                            color: win.quiet
+                            width: parent.width
+                            readonly property var parts: [backend.question.where, backend.question.why].filter(part => part)
+                            text: parts.length > 0 ? parts.join("\n") : backend.question.detail || ""
+                            textFormat: Text.PlainText
+                            wrapMode: Text.Wrap
+                            font.pixelSize: 14
+                            lineHeight: 1.15
+                            opacity: 0.8
+                        }
+                        // The exact words that are there, set apart from what the model says about them.
+                        Label {
+                            objectName: "questionWords"
+                            width: parent.width
+                            visible: text !== ""
+                            text: backend.question.words || ""
+                            textFormat: Text.PlainText
+                            wrapMode: Text.Wrap
                             font.pixelSize: 15
-                            elide: Text.ElideRight
+                            padding: 10
+                            leftPadding: 13
+                            rightPadding: 13
+                            background: Rectangle { radius: Math.min(14, win.corner); color: Qt.alpha(theme.foreground, 0.08) }
                         }
                     }
-                    onAccepted: win.submit()
-                    onTextEdited: win.back = 0
-                    Keys.onUpPressed: win.recall(1)
-                    Keys.onDownPressed: win.recall(-1)
                 }
-                Choice {
-                    objectName: "speak"
-                    implicitHeight: 46
-                    visible: backend.canListen && backend.hasKey && !backend.busy && (command.text === "" || backend.listening)
-                    enabled: !backend.hearing
-                    text: backend.listening ? qsTr("Done") : qsTr("Speak")
-                    main: backend.listening
-                    focusPolicy: Qt.NoFocus
-                    onClicked: backend.toggleListening()
+                RowLayout {
+                    Layout.fillWidth: true
+                    Layout.topMargin: 4
+                    spacing: 8
+                    Choice {
+                        objectName: "no"
+                        Layout.fillWidth: true
+                        Layout.preferredWidth: 1
+                        text: qsTr("No")
+                        keys: "Esc"
+                        focusPolicy: Qt.NoFocus
+                        onClicked: backend.answer(backend.question.id, false)
+                    }
+                    Choice {
+                        objectName: "yes"
+                        Layout.fillWidth: true
+                        Layout.preferredWidth: 1
+                        main: true
+                        enabled: card.ready
+                        text: backend.question.yes || ""
+                        keys: "Ctrl+Enter"
+                        focusPolicy: Qt.NoFocus
+                        onClicked: backend.answer(backend.question.id, true)
+                    }
                 }
-                Choice {
-                    objectName: "go"
-                    implicitHeight: 46
-                    keys: backend.busy ? "Esc" : ""
-                    visible: backend.busy || (command.text !== "" && !backend.listening)
-                    main: true
-                    text: backend.busy ? qsTr("Stop") : qsTr("Go")
-                    focusPolicy: Qt.NoFocus
-                    onClicked: backend.busy ? backend.stop() : win.submit()
+            }
+        }
+
+        // A glint along the lower edge while it works.
+        Item {
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            anchors.leftMargin: 28
+            anchors.rightMargin: 28
+            height: 2
+            clip: true
+            visible: backend.busy && !win.asking
+            Rectangle {
+                id: glint
+                width: 140
+                height: 2
+                gradient: Gradient {
+                    orientation: Gradient.Horizontal
+                    GradientStop { position: 0; color: Qt.alpha(theme.accent, 0) }
+                    GradientStop { position: 0.5; color: theme.accent }
+                    GradientStop { position: 1; color: Qt.alpha(theme.accent, 0) }
+                }
+                NumberAnimation on x {
+                    running: backend.busy && !win.asking && win.visible
+                    from: -140
+                    to: win.width - 56
+                    duration: 1600
+                    easing.type: Easing.InOutSine
+                    loops: Animation.Infinite
                 }
             }
         }
@@ -530,7 +552,7 @@ ApplicationWindow {
         id: help
         objectName: "help"
         // Material dims what is behind with a pale grey on dark themes.
-        Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, 0.55) }
+        Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, 0.55); radius: win.corner }
         anchors.centerIn: Overlay.overlay
         modal: true
         focus: true
@@ -538,7 +560,7 @@ ApplicationWindow {
         background: Rectangle {
             color: theme.background
             border.color: theme.colors.selection
-            radius: theme.radius
+            radius: Math.min(20, win.corner)
         }
         ColumnLayout {
             spacing: 8
