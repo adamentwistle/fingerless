@@ -114,6 +114,8 @@ private:
 
     void openApp(const QJsonObject &input, Done done);
     void openUrl(const QJsonObject &input, Done done);
+    void openFolder(const QJsonObject &input, Done done);
+    void openWith(const QString &target, const QString &note, const QString &title, Done done);
     void see(const QJsonObject &input, Done done);
     void press(const QJsonObject &input, Done done);
     void write(const QJsonObject &input, Done done);
@@ -123,7 +125,7 @@ private:
     void window(const QJsonObject &input, Done done);
 
     static QJsonArray tools(bool phone, bool direct, bool page);
-    void findPage(const QHash<QString, QString> &before, int waited, std::function<void(const QString &)> then);
+    void findOpened(const QHash<QString, QString> &before, const QString &expected, int waited, std::function<void(const QString &)> then);
     static QString system();
     static QString describe(const QJsonArray &windows, const QString &active);
     void forgetElements();

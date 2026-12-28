@@ -6,6 +6,8 @@
 #include <QDBusInterface>
 #include <QDBusMessage>
 #include <QDBusObjectPath>
+#include <QDir>
+#include <QFileInfo>
 #include <QProcess>
 #include <QRegularExpression>
 #include <QTimer>
@@ -127,6 +129,17 @@ std::optional<QString> volumeInWords(const QString &reply) {
         return {};
     const int percent = qRound(match.captured(1).toDouble() * 100);
     return match.captured(2).isEmpty() ? QString("The volume is %1%.").arg(percent) : QString("The sound is muted.");
+}
+
+QString folder(const QString &path, const QString &home) {
+    QString wanted = path.trimmed();
+    if (wanted.isEmpty())
+        return {};
+    if (wanted == "~" || wanted.startsWith("~/"))
+        wanted = home + wanted.mid(1);
+    const QFileInfo info(QDir::isAbsolutePath(wanted) ? wanted : home + '/' + wanted);
+    const QString real = info.canonicalFilePath(), root = QFileInfo(home).canonicalFilePath();
+    return info.isDir() && !root.isEmpty() && (real == root || real.startsWith(root + '/')) ? real : QString();
 }
 
 void control(QObject *parent, const QString &what, const QString &value, Done done) {

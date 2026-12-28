@@ -45,6 +45,7 @@ Android. **Pair the two and either one can use the other.**
 | **Look things up** | "Find a pancake recipe and show it to me" |
 | **Use your phone** | "Text Sam the link I have open" |
 | **Catch up** | "What did I miss on my phone?" |
+| **Open a folder** | "Open my Downloads and tell me what's new in it" |
 | **Control the sound** | "Turn the volume down to 30 percent", "skip this song" |
 | **From your phone** | "On my computer, open the slides and put them full screen" |
 

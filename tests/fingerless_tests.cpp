@@ -389,6 +389,21 @@ private slots:
         QCOMPARE(Page::words(page), QString("Ben Nevis\nIt is 1,345 metres & Scottish.\nHeight | 1,345 m |"));
     }
 
+    void onlyOpensFoldersAtHome() {
+        QTemporaryDir dir;
+        const QString home = dir.filePath("home");
+        QDir().mkpath(home + "/Documents/Old");
+        QDir().mkpath(dir.filePath("elsewhere"));
+        write(home + "/Documents/run.sh", "#!/bin/sh\n");
+        QFile::link(dir.filePath("elsewhere"), home + "/way-out");
+        const QString real = QFileInfo(home).canonicalFilePath();
+        QCOMPARE(Direct::folder("~/Documents", home), real + "/Documents");
+        QCOMPARE(Direct::folder("Documents/Old/", home), real + "/Documents/Old");
+        QCOMPARE(Direct::folder("~", home), real);
+        for (const QString path : {"", "~/Documents/run.sh", "~/Nowhere", "/etc", "~/../elsewhere", "~/way-out", "~root"})
+            QVERIFY2(Direct::folder(path, home).isEmpty(), qPrintable(path));
+    }
+
     void volumeTakesPlainWords() {
         QCOMPARE(Direct::volumeArguments("30 %").last(), QString("30%"));
         QCOMPARE(Direct::volumeArguments("Up").last(), QString("10%+"));

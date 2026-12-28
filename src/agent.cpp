@@ -1,5 +1,6 @@
 #include "agent.h"
 
+#include <QDir>
 #include <QElapsedTimer>
 #include <QJsonDocument>
 #include <QLineF>
@@ -11,6 +12,7 @@
 #include <cmath>
 
 #include "apps.h"
+#include "direct.h"
 #include "safety.h"
 
 // Off unless asked for with QT_LOGGING_RULES="fingerless.steps.debug=true", since it
@@ -557,6 +559,8 @@ void Agent::perform(const QString &tool, const QJsonObject &input, Done done) {
         return openApp(input, done);
     if (tool == "open_url")
         return openUrl(input, done);
+    if (tool == "open_folder")
+        return openFolder(input, done);
     if (tool == "see")
         return see(input, done);
     if (tool == "press")
@@ -654,21 +658,51 @@ void Agent::openUrl(const QJsonObject &input, Done done) {
     if (!url.isValid() || url.host().isEmpty() || (url.scheme() != "https" && url.scheme() != "http"))
         return done(bad("Only http and https addresses can be opened."));
     show(tr("Opening %1").arg(url.host()));
+    openWith(url.toString(QUrl::FullyEncoded), "Opened in the browser", {}, done);
+}
+
+void Agent::openFolder(const QJsonObject &input, Done done) {
+    const QString path = Direct::folder(input["path"].toString(), QDir::homePath());
+    if (path.isEmpty())
+        return done(bad("There is no such folder in the user's home. Open the file manager and look there."));
+    show(tr("Opening %1").arg(QFileInfo(path).fileName()));
+    // Not every file manager lists its files where they can be read.
+    const QStringList names = QDir(path).entryList(QDir::AllEntries | QDir::NoDotAndDotDot, QDir::DirsFirst | QDir::Name | QDir::IgnoreCase);
+    QStringList first;
+    for (const QString &name : names.mid(0, 80))
+        first << name.simplified() + (QFileInfo(path + '/' + name).isDir() ? "/" : "");
+    const QString inside = names.isEmpty() ? "It is empty." : QString("It holds %1:\n<screen>\n%2%3\n</screen>").arg(names.size()).arg(first.join('\n'), names.size() > first.size() ? "\n(and more)" : "");
+    openWith(path, "Opened in the file manager", QFileInfo(path).fileName(), [done, inside](const Outcome &outcome) {
+        Outcome all = outcome;
+        if (!all.failed)
+            all.text = inside + "\n" + all.text;
+        done(all);
+    });
+}
+
+// Hands something to whatever program is set to open it, and shows the window that took it.
+void Agent::openWith(const QString &target, const QString &note, const QString &title, Done done) {
     windows([=, this](const QJsonArray &open, const QString &) {
         QHash<QString, QString> before;
         for (const auto &window : open)
             before[window.toObject()["address"].toString()] = window.toObject()["title"].toString();
-        if (!QProcess::startDetached("xdg-open", {url.toString(QUrl::FullyEncoded)}))
+        if (!QProcess::startDetached("xdg-open", {target}))
             return done(bad("xdg-open couldn't be started."));
-        findPage(before, 0, [=, this](const QString &window) {
-            report(window.isEmpty() ? "Opened in the browser. Find its window below." : "Opened in the browser, in " + window + ".", window, done);
+        findOpened(before, title, 0, [=, this](const QString &window) {
+            report(window.isEmpty() ? note + ". Find its window below." : note + ", in " + window + ".", window, [=](const Outcome &seen) {
+                Outcome all = seen;
+                all.sure = !window.isEmpty();
+                done(all);
+            });
         });
     });
 }
 
-// The browser window that took an address: a new one, or the one whose title changed. Empty if none did in time.
-void Agent::findPage(const QHash<QString, QString> &before, int waited, std::function<void(const QString &)> then) {
+// The window that took it: a new one, or one whose title changed. Without an [expected] title it is a web page, which only
+// counts in a browser. Empty if none did in time.
+void Agent::findOpened(const QHash<QString, QString> &before, const QString &expected, int waited, std::function<void(const QString &)> then) {
     constexpr int kLook = 200;
+    const bool pages = expected.isEmpty();
     QTimer::singleShot(kLook, this, live([=, this] {
         windows([=, this](const QJsonArray &open, const QString &) {
             QString found;
@@ -676,16 +710,18 @@ void Agent::findPage(const QHash<QString, QString> &before, int waited, std::fun
             for (const auto &value : open) {
                 const QJsonObject window = value.toObject();
                 const QString address = window["address"].toString(), title = window["title"].toString();
-                if (!Safety::browser(window["class"].toString()) || before.value(address, "\n") == title)
+                if (pages ? !Safety::browser(window["class"].toString()) : Safety::ours(window["class"].toString()))
+                    continue;
+                if (before.value(address, "\n") == title || (!pages && !title.contains(expected, Qt::CaseInsensitive)))
                     continue;
                 found = address;
                 // Until the page says what it is called, the browser shows its address.
                 static const QRegularExpression placeholder("^(new tab|untitled|about:blank|https?://\\S+|[\\w-]+(\\.[\\w-]+)+(/\\S*)?)( [-–—] .*)?$", QRegularExpression::CaseInsensitiveOption);
-                loading = title.isEmpty() || placeholder.match(title).hasMatch();
+                loading = pages && (title.isEmpty() || placeholder.match(title).hasMatch());
             }
             if ((!found.isEmpty() && !loading) || waited >= (found.isEmpty() ? 2500 : 5000) || settle == 0)
                 return then(found);
-            findPage(before, waited + kLook, then);
+            findOpened(before, expected, waited + kLook, then);
         });
     }));
 }
@@ -1034,7 +1070,9 @@ QJsonArray Agent::tools(bool phone, bool direct, bool page) {
               {"behind", field("boolean", "True to open it out of the user's sight, when they only want the result")},
               {"finish", finish}},
              {"name"}),
-        tool("open_url", "Open a web address in the user's browser.", {{"url", field("string", "The address")}}, {"url"}),
+        tool("open_url", "Open a web address in the user's browser.", {{"url", field("string", "The address")}, {"finish", finish}}, {"url"}),
+        tool("open_folder", "Open a folder of the user's in the file manager, straight away.",
+             {{"path", field("string", "Such as ~/Documents or ~/Downloads")}, {"finish", finish}}, {"path"}),
         tool("read_window", "List a window's controls, with numbers for press and write. Quicker and surer than a picture.",
              {{"window", window}, {"name", field("string", "Only controls whose name contains this")}, {"words", field("boolean", "True to list its text as well, to read what it says")},
               {"offset", field("integer", "Where to carry on in a long list")}},
