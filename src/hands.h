@@ -14,6 +14,7 @@ struct Outcome {
     QString imageType;
     bool failed = false;
     bool sure = false; // whether it is known to have done just what was asked
+    QString relay = {}; // an answer from elsewhere that is for the user as it is
 };
 using Done = std::function<void(const Outcome &)>;
 

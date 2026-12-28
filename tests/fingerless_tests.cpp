@@ -474,6 +474,16 @@ private slots:
         QVERIFY(pictured(desk));
     }
 
+    void passesThePhonesAnswerOn() {
+        for (const bool whole : {true, false}) {
+            Desk desk;
+            desk.agent.phone = [](const QString &, Done done) { done({"The phone says:\n<screen>\nTwo messages.\nBoth from Sam.\n</screen>", {}, {}, false}); };
+            desk.brain.steps = {{"ask_phone", {{"command", "what did I miss"}, {"pass_on", whole}}}};
+            desk.agent.start("what did I miss on my phone?");
+            QTRY_COMPARE(desk.answer(), whole ? QString("Two messages.\nBoth from Sam.") : QString("All done."));
+        }
+    }
+
     void endsWithTheWordsGivenInAdvance() {
         const QJsonObject show{{"window", "0xslack"}, {"action", "show"}, {"finish", "Slack is in front of you."}};
         Desk desk;

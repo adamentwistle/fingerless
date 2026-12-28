@@ -242,8 +242,8 @@ void Agent::execute(const QJsonArray &calls, int index, QJsonArray results) {
 
 // The model may say in advance what to tell the user if this works, so nobody waits for it to say so afterwards.
 bool Agent::finishAhead(const QJsonObject &call, const Outcome &outcome, const QJsonArray &results) {
-    const QString words = call["input"].toObject()["finish"].toString().trimmed();
-    if (words.isEmpty() || !outcome.sure || outcome.failed)
+    const QString words = !outcome.relay.isEmpty() ? outcome.relay : outcome.sure ? call["input"].toObject()["finish"].toString().trimmed() : QString();
+    if (words.isEmpty() || outcome.failed)
         return false;
     for (const auto &result : results)
         if (result.toObject()["is_error"].toBool())
@@ -571,7 +571,13 @@ void Agent::perform(const QString &tool, const QJsonObject &input, Done done) {
     }
     if (tool == "ask_phone" && phone && !m_log.last().fromPhone) {
         show(tr("Asking your phone"));
-        return phone(input["command"].toString(), live(done));
+        return phone(input["command"].toString(), live([done, whole = input["pass_on"].toBool()](const Outcome &outcome) {
+            Outcome all = outcome;
+            static const QRegularExpression frame("^.*?<screen>\\n|\\n</screen>$", QRegularExpression::DotMatchesEverythingOption);
+            if (whole && !outcome.failed)
+                all.relay = QString(outcome.text).remove(frame).trimmed();
+            done(all);
+        }));
     }
     done(bad("Unknown tool " + tool));
 }
@@ -1000,7 +1006,8 @@ QJsonArray Agent::tools(bool phone) {
         all << tool("ask_phone",
                     "Have the user's phone do something, in plain words, through Thumbless on it. It can use any app there, send messages and say what "
                     "the user missed. Put everything it needs in the command, since it can't see this computer.",
-                    {{"command", field("string", "What to do, such as: text Nadia on WhatsApp: I'll be home at 6")}}, {"command"});
+                    {{"command", field("string", "What to do, such as: text Nadia on WhatsApp: I'll be home at 6")},
+                     {"pass_on", field("boolean", "True if this is the last thing the command needs, and the phone's answer should go to the user as it is. It ends the command, which saves them a wait")}}, {"command"});
     return all;
 }
 
