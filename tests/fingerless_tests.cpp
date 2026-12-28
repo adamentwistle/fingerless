@@ -10,10 +10,12 @@
 #include <QQuickItem>
 #include <QQuickStyle>
 #include <QQuickWindow>
+#include <QRandomGenerator>
 #include <QRegularExpression>
 #include <QTemporaryDir>
 #include <QTcpServer>
 #include <QTcpSocket>
+#include <QTextDocument>
 #include <QtTest>
 
 #include "apps.h"
@@ -226,6 +228,7 @@ public:
     QStringList offered;
     bool hang = false;
     bool together = false; // all steps in one turn
+    std::function<void()> meanwhile; // happens once, while it is thinking
 
     void next(const QString &, const QJsonArray &tools, const QJsonArray &messages, std::function<void(const Reply &)> reply) override {
         seen = messages;
@@ -234,6 +237,8 @@ public:
             offered << tool.toObject()["name"].toString();
         if (hang)
             return;
+        if (const auto now = std::exchange(meanwhile, nullptr))
+            now();
         if (steps.isEmpty())
             return reply({QJsonArray{QJsonObject{{"type", "text"}, {"text", "All done."}}}, "end_turn", {}, {}});
         QJsonArray calls;
@@ -1467,6 +1472,245 @@ private slots:
         QTRY_VERIFY(item(window->contentItem(), "command")->isVisible());
 
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
+    }
+
+    // ---- Saying more while it works ----
+
+    void whatIsAddedComesBeforeTheNextStep() {
+        Desk desk;
+        desk.hands.controls = {control("push button", "Send")};
+        desk.brain.steps = {{"read_window", {{"window", "0xslack"}}}, {"press", {{"element", 1}}}};
+        // Said while the model was choosing to press Send, so that isn't even asked about.
+        QObject::connect(&desk.agent, &Agent::changed, &desk.agent, [&] {
+            if (desk.agent.log().last().steps.size() == 1 && desk.agent.log().last().added.isEmpty())
+                desk.brain.meanwhile = [&] { QVERIFY(desk.agent.add(" no, the other Sam ")); };
+        });
+        QVERIFY(desk.agent.start("tell Sam"));
+        QCOMPARE(desk.answer(), QString("All done."));
+        QVERIFY(desk.hands.done.isEmpty());
+        QVERIFY(!desk.agent.question());
+        QCOMPARE(desk.agent.log().last().added, QStringList{"no, the other Sam"});
+        // Every call has its result, and the user's words come after them, not in one.
+        const QJsonArray last = desk.brain.seen.last().toObject()["content"].toArray();
+        QCOMPARE(last.size(), 2);
+        QCOMPARE(last[0].toObject()["type"].toString(), QString("tool_result"));
+        QVERIFY(last[0].toObject()["is_error"].toBool());
+        QCOMPARE(last[1].toObject()["text"].toString(), QString("The user now says: no, the other Sam"));
+    }
+
+    void whatIsAddedAtTheEndIsStillHeard() {
+        Desk desk;
+        desk.brain.meanwhile = [&] { QVERIFY(desk.agent.add("and mute the sound")); };
+        QVERIFY(desk.agent.start("open slack"));
+        QCOMPARE(desk.answer(), QString("All done."));
+        QCOMPARE(desk.brain.seen.size(), 3); // the command, the answer that came too soon, and the rest
+        QVERIFY(desk.brain.seen.last().toObject()["content"].toArray().first().toObject()["text"].toString().endsWith("and mute the sound"));
+    }
+
+    void onlyARunningCommandFromHereTakesMore() {
+        Desk desk;
+        QVERIFY(!desk.agent.add("hello"));
+        desk.brain.hang = true;
+        QVERIFY(desk.agent.start("from the phone", true));
+        QVERIFY(!desk.agent.add("hello"));
+        desk.agent.stop();
+        QVERIFY(desk.agent.start("from here"));
+        QVERIFY(!desk.agent.add("  "));
+        QVERIFY(desk.agent.add("hello"));
+        // It ends with its command.
+        desk.agent.stop();
+        desk.brain.hang = false;
+        QVERIFY(desk.agent.start("another"));
+        QCOMPARE(desk.brain.seen.size(), 1);
+    }
+
+    // ---- Carrying a conversation on ----
+
+    void aStoppedCommandIsRemembered() {
+        Desk desk;
+        desk.brain.hang = true;
+        QVERIFY(desk.agent.start("tell Sam dinner is ready"));
+        desk.agent.stop();
+        desk.brain.hang = false;
+        QVERIFY(desk.agent.start("no, tell Priya"));
+        QCOMPARE(desk.brain.seen.size(), 1);
+        const QString before = desk.brain.seen[0].toObject()["content"].toArray()[0].toObject()["text"].toString();
+        QVERIFY(before.contains("The user said: tell Sam dinner is ready"));
+        QVERIFY(before.contains("cut short"));
+        // Starting afresh forgets that too.
+        desk.agent.startFresh();
+        QVERIFY(desk.agent.start("hello"));
+        QVERIFY(!QJsonDocument(desk.brain.seen).toJson().contains("Priya"));
+    }
+
+    // The model refuses its own reasoning back in a conversation whose tools have changed.
+    void otherToolsStartAnotherConversation() {
+        Desk desk;
+        desk.agent.phone = [](const QString &, Done) {};
+        QVERIFY(desk.agent.start("one"));
+        QVERIFY(desk.agent.start("two"));
+        QCOMPARE(desk.brain.seen.size(), 3); // carried on as it was
+        QVERIFY(desk.agent.start("three", true));
+        QCOMPARE(desk.brain.seen.size(), 1);
+        QVERIFY(!desk.brain.offered.contains("ask_phone"));
+        const QString before = desk.brain.seen[0].toObject()["content"].toArray()[0].toObject()["text"].toString();
+        QVERIFY(before.contains("The user said: two") && before.contains("All done.") && !before.contains("cut short"));
+        desk.agent.moveOn(); // to another model
+        QVERIFY(desk.agent.start("four", true));
+        QCOMPARE(desk.brain.seen.size(), 1);
+    }
+
+    void oldScreensAreNotSentForEver() {
+        Desk desk;
+        // Noise, so it stays a large picture when it is packed.
+        QImage large(900, 900, QImage::Format_RGB32);
+        for (int y = 0; y < large.height(); ++y)
+            for (int x = 0; x < large.width(); ++x)
+                large.setPixel(x, y, QRandomGenerator::global()->generate());
+        desk.hands.pictures = {large};
+        desk.brain.steps = {{"see", {{"window", "0xslack"}}}};
+        QVERIFY(desk.agent.start("look at it"));
+        QCOMPARE(desk.brain.seen.size(), 3);
+        QVERIFY(desk.agent.start("and now"));
+        QCOMPARE(desk.brain.seen.size(), 1);
+        QVERIFY(QJsonDocument(desk.brain.seen).toJson().size() < 5000);
+    }
+
+    void connectsBeforeTheCommandAndOnce() {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        int connections = 0;
+        QByteArray heard;
+        connect(&server, &QTcpServer::newConnection, this, [&] {
+            ++connections;
+            QTcpSocket *socket = server.nextPendingConnection();
+            connect(socket, &QTcpSocket::readyRead, socket, [&heard, socket] {
+                heard += socket->readAll();
+                if (!QJsonDocument::fromJson(heard.mid(heard.indexOf("\r\n\r\n") + 4)).isObject())
+                    return;
+                const QByteArray body = R"({"content":[{"type":"text","text":"Hi."}],"stop_reason":"end_turn"})";
+                socket->write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " + QByteArray::number(body.size()) + "\r\n\r\n" + body);
+            });
+        });
+        Claude claude;
+        claude.use("Test", QString("http://127.0.0.1:%1").arg(server.serverPort()), "secret", "m");
+        claude.getReady();
+        QTRY_COMPARE(connections, 1);
+        QTest::qWait(50);
+        QVERIFY(heard.isEmpty()); // It says nothing until there is a command.
+        QString said;
+        claude.next("Be good.", {}, {}, [&](const Reply &reply) { said = reply.content[0].toObject()["text"].toString(); });
+        QTRY_COMPARE(said, QString("Hi."));
+        QCOMPARE(connections, 1);
+        // What every command shares is marked by itself, so the next one finds it.
+        const QJsonObject body = QJsonDocument::fromJson(heard.mid(heard.indexOf("\r\n\r\n") + 4)).object();
+        QCOMPARE(body["system"].toArray()[0].toObject()["text"].toString(), QString("Be good."));
+        QVERIFY(body["system"].toArray()[0].toObject().contains("cache_control"));
+        QVERIFY(body.contains("cache_control"));
+    }
+
+    // ---- What the window lists ----
+
+    void linksOpenWhatTheyShow_data() {
+        QTest::addColumn<QString>("text");
+        QTest::addColumn<QStringList>("links");
+        QTest::newRow("none") << "It is 43.2, so <b>pay</b> that." << QStringList();
+        QTest::newRow("end of a sentence") << "See https://example.com/a?b=1&c=2." << QStringList{"https://example.com/a?b=1&c=2"};
+        QTest::newRow("brackets") << "(https://en.wikipedia.org/wiki/Fish_(food)), or http://example.com:8080" << QStringList{"https://en.wikipedia.org/wiki/Fish_(food)", "http://example.com:8080"};
+        QTest::newRow("tags") << "<a href=\"https://evil.example\">https://good.example</a>" << QStringList{"https://evil.example", "https://good.example"};
+        QTest::newRow("disguised") << "https://google.com@evil.example/ and https://google.com:80@evil.example" << QStringList();
+        QTest::newRow("other schemes") << "javascript:alert(1) file:///etc/passwd" << QStringList();
+    }
+    void linksOpenWhatTheyShow() {
+        QFETCH(QString, text);
+        QFETCH(QStringList, links);
+        const QString html = History::linked(text, "#abcdef");
+        QCOMPARE(html.isEmpty(), links.isEmpty());
+        static const QRegularExpression link("<a href=\"([^\"]*)\" style=\"color: #abcdef\">([^<]*)</a>");
+        QStringList found;
+        for (auto it = link.globalMatch(html); it.hasNext();) {
+            const auto match = it.next();
+            QCOMPARE(match.captured(1), match.captured(2));
+            found << match.captured(1).replace("&amp;", "&");
+        }
+        QCOMPARE(found, links);
+        if (!links.isEmpty()) {
+            QTextDocument document;
+            document.setHtml(html);
+            QCOMPARE(document.toPlainText(), text);
+        }
+    }
+
+    void onlyWhatChangedIsRedrawn() {
+        const auto one = [](int id, const QString &answer = {}) {
+            Agent::Exchange made;
+            made.id = id;
+            made.answer = answer;
+            return made;
+        };
+        History history;
+        QSignalSpy changed(&history, &History::dataChanged), added(&history, &History::rowsInserted), removed(&history, &History::rowsRemoved), reset(&history, &History::modelReset);
+        history.follow({one(1), one(2)});
+        history.follow({one(1), one(2, "Done.")});
+        QCOMPARE(changed.count(), 1);
+        QCOMPARE(changed.first().first().toModelIndex().row(), 1);
+        history.follow({one(2, "Done."), one(3)});
+        QCOMPARE(history.rowCount(), 2);
+        QCOMPARE(history.data(history.index(1), Qt::UserRole).toMap()["id"].toInt(), 3);
+        history.follow({});
+        QCOMPARE(history.rowCount(), 0);
+        QCOMPARE(added.count(), 2);
+        QCOMPARE(removed.count(), 2);
+        QCOMPARE(reset.count(), 0);
+    }
+
+    // Reading an earlier answer isn't interrupted by a command that is still going.
+    void theLogStaysPutWhileItWorks() {
+        QTemporaryDir dir;
+        Translator translator(dir.path() + "/language");
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        FakeHands hands;
+        FakeBrain brain;
+        Backend backend(&hands, &brain, dir.filePath("settings.json"));
+        backend.agent()->settle = 0;
+        backend.connectTo("anthropic", "", "k", "");
+        QQmlApplicationEngine engine;
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.load(QUrl("qrc:/Main.qml"));
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().value(0));
+        QVERIFY(window);
+        window->show();
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+
+        for (int i = 0; i < 15; ++i)
+            QVERIFY(backend.run(QString("command %1").arg(i)));
+        brain.hang = true;
+        QVERIFY(backend.run("a long one"));
+        auto *list = item(window->contentItem(), "list");
+        QTRY_VERIFY(list->property("contentY").toDouble() > 200);
+        QTest::qWait(50);
+        list->setProperty("following", false);
+        list->setProperty("contentY", list->property("contentY").toDouble() - 150);
+        const double at = list->property("contentY").toDouble();
+        auto *seen = item(list, "answer");
+        QVERIFY(seen);
+        QPointer<QQuickItem> kept = seen;
+        backend.agent()->show("Reading the window");
+        backend.agent()->show("Typing");
+        // Enter adds to the one that is going.
+        auto *line = item(window->contentItem(), "command");
+        line->setProperty("text", "and then this");
+        QVERIFY(QMetaObject::invokeMethod(window, "submit"));
+        QCOMPARE(line->property("text").toString(), QString());
+        QCOMPARE(backend.agent()->log().last().added, QStringList{"and then this"});
+        QTest::qWait(50);
+        QCOMPARE(list->property("contentY").toDouble(), at);
+        QVERIFY(kept); // and so is anything selected in it
+        backend.stop();
         QCoreApplication::removeTranslator(&translator);
     }
 };

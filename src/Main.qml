@@ -33,10 +33,11 @@ ApplicationWindow {
     property string draft: ""
 
     function submit() {
-        if (command.text.trim() === "" || backend.busy)
-            return
         const asked = command.text.trim()
-        if (backend.run(command.text)) {
+        if (asked === "")
+            return
+        // While one is going, what is typed is meant for it.
+        if (backend.busy ? backend.add(asked) : backend.run(asked)) {
             past = past.filter(one => one !== asked).concat([asked]).slice(-50)
             back = 0
             command.text = ""
@@ -51,6 +52,38 @@ ApplicationWindow {
         back = next
         command.text = back === 0 ? draft : past[past.length - back]
         command.cursorPosition = command.text.length
+    }
+
+    function putBack(words) {
+        command.text = words
+        back = 0
+        command.cursorPosition = words.length
+        command.forceActiveFocus()
+    }
+
+    // What the user said, on their side.
+    component Said: Label {
+        Layout.alignment: Qt.AlignRight
+        Layout.maximumWidth: (parent ? parent.width : 0) * 0.86
+        textFormat: Text.PlainText
+        wrapMode: Text.Wrap
+        font.pixelSize: 14
+        padding: 11
+        leftPadding: 14
+        rightPadding: 14
+        background: Rectangle { radius: Math.max(theme.radius, 0); color: Qt.alpha(theme.foreground, 0.09) }
+    }
+    // Something to do with an answer, in small print below it.
+    component Small: Label {
+        id: small
+        signal tapped()
+        color: over.hovered ? theme.foreground : win.quiet
+        font.pixelSize: 11
+        Accessible.role: Accessible.Button
+        Accessible.name: text
+        Accessible.onPressAction: tapped()
+        HoverHandler { id: over; cursorShape: Qt.PointingHandCursor }
+        TapHandler { onTapped: small.tapped() }
     }
 
     // A command's answer opens to show its steps.
@@ -86,7 +119,7 @@ ApplicationWindow {
         repeat: true
         triggeredOnStart: true
         running: backend.busy && win.visible
-        onTriggered: win.seconds = Math.max(0, Date.now() / 1000 - backend.log[backend.log.length - 1].began)
+        onTriggered: win.seconds = Math.max(0, Date.now() / 1000 - backend.began)
     }
     SequentialAnimation on pulse {
         running: backend.busy && !win.asking && win.visible
@@ -163,7 +196,7 @@ ApplicationWindow {
                     }
                 }
                 Choice {
-                    visible: !win.settings && backend.log.length > 0
+                    visible: !win.settings && list.count > 0
                     enabled: !backend.busy
                     text: qsTr("New")
                     focusPolicy: Qt.NoFocus
@@ -201,31 +234,32 @@ ApplicationWindow {
                         onContentHeightChanged: if (following) Qt.callLater(positionViewAtEnd)
                         delegate: ColumnLayout {
                             id: entry
-                            required property var modelData
+                            required property var exchange
                             required property int index
-                            readonly property string key: modelData.began + "/" + modelData.command
+                            readonly property int key: exchange.id
                             readonly property bool open: win.unfolded[key] === true
-                            readonly property string answer: modelData.answer !== "" ? modelData.answer : backend.saying
+                            readonly property string answer: exchange.answer !== "" ? exchange.answer : backend.saying
+                            readonly property string links: backend.linked(answer, theme.foreground)
+                            // What can be done with an answer is offered on the newest, and on the one pointed at.
+                            readonly property bool offers: index === list.count - 1 || pointed.hovered
+                            HoverHandler { id: pointed }
                             width: ListView.view.width
                             spacing: 8
                             Label {
-                                visible: entry.modelData.fromPhone
+                                visible: entry.exchange.fromPhone
                                 Layout.alignment: Qt.AlignRight
                                 text: qsTr("From your phone")
                                 color: win.quiet
                                 font.pixelSize: 11
                             }
-                            Label {
-                                Layout.alignment: Qt.AlignRight
-                                Layout.maximumWidth: entry.width * 0.86
-                                text: entry.modelData.command
-                                textFormat: Text.PlainText
-                                wrapMode: Text.Wrap
-                                font.pixelSize: 14
-                                padding: 11
-                                leftPadding: 14
-                                rightPadding: 14
-                                background: Rectangle { radius: Math.max(theme.radius, 0); color: Qt.alpha(theme.foreground, 0.09) }
+                            Said { text: entry.exchange.command }
+                            Repeater {
+                                model: entry.exchange.added
+                                delegate: Said {
+                                    required property string modelData
+                                    objectName: "added"
+                                    text: modelData
+                                }
                             }
                             RowLayout {
                                 Layout.fillWidth: true
@@ -240,7 +274,7 @@ ApplicationWindow {
                                 }
                                 Label {
                                     Layout.fillWidth: true
-                                    text: win.asking ? qsTr("Waiting for you") : entry.modelData.step
+                                    text: win.asking ? qsTr("Waiting for you") : entry.exchange.step
                                     textFormat: Text.PlainText
                                     color: win.quiet
                                     font.pixelSize: 14
@@ -255,10 +289,13 @@ ApplicationWindow {
                                 }
                             }
                             TextEdit {
+                                objectName: "answer"
                                 Layout.fillWidth: true
                                 visible: entry.answer !== ""
-                                text: entry.answer
-                                textFormat: TextEdit.PlainText
+                                text: entry.links !== "" ? entry.links : entry.answer
+                                textFormat: entry.links !== "" ? TextEdit.RichText : TextEdit.PlainText
+                                onLinkActivated: link => Qt.openUrlExternally(link)
+                                HoverHandler { enabled: parent.hoveredLink !== ""; cursorShape: Qt.PointingHandCursor }
                                 readOnly: true
                                 selectByMouse: true
                                 activeFocusOnPress: false
@@ -268,18 +305,36 @@ ApplicationWindow {
                                 selectedTextColor: theme.accentForeground
                                 font.pixelSize: 15
                             }
-                            Label {
-                                id: summary
-                                objectName: "summary"
-                                visible: entry.modelData.answer !== "" && entry.modelData.steps.length > 0
-                                text: qsTr("%Ln steps", "", entry.modelData.steps.length) + "  ·  " + qsTr("%1 s").arg(entry.modelData.seconds) + (entry.open ? "  ▴" : "  ▾")
-                                color: over.hovered ? theme.foreground : win.quiet
-                                font.pixelSize: 11
-                                HoverHandler { id: over; cursorShape: Qt.PointingHandCursor }
-                                TapHandler { onTapped: win.fold(entry.key) }
+                            RowLayout {
+                                Layout.fillWidth: true
+                                visible: entry.exchange.answer !== ""
+                                spacing: 16
+                                Small {
+                                    id: summary
+                                    objectName: "summary"
+                                    visible: entry.exchange.answer !== "" && entry.exchange.steps.length > 0
+                                    text: qsTr("%Ln steps", "", entry.exchange.steps.length) + "  ·  " + qsTr("%1 s").arg(entry.exchange.seconds) + (entry.open ? "  ▴" : "  ▾")
+                                    onTapped: win.fold(entry.key)
+                                }
+                                Item { Layout.fillWidth: true }
+                                Small {
+                                    objectName: "copy"
+                                    opacity: entry.offers ? 1 : 0
+                                    text: copied.running ? qsTr("Copied") : qsTr("Copy")
+                                    onTapped: { backend.copy(entry.exchange.answer); copied.restart() }
+                                    Timer { id: copied; interval: 1500 }
+                                }
+                                Small {
+                                    objectName: "again"
+                                    opacity: entry.offers ? 1 : 0
+                                    visible: !entry.exchange.fromPhone
+                                    text: qsTr("Ask again")
+                                    // Only put back, so it can be changed and never repeats something by a stray click.
+                                    onTapped: win.putBack(entry.exchange.command)
+                                }
                             }
                             Repeater {
-                                model: entry.open && summary.visible ? entry.modelData.steps : []
+                                model: entry.open && summary.visible ? entry.exchange.steps : []
                                 delegate: Label {
                                     required property string modelData
                                     required property int index
@@ -340,7 +395,7 @@ ApplicationWindow {
                                 Layout.fillWidth: true
                                 text: modelData
                                 focusPolicy: Qt.NoFocus
-                                onClicked: { command.text = modelData; command.forceActiveFocus() }
+                                onClicked: win.putBack(modelData)
                             }
                         }
                     }
@@ -491,7 +546,7 @@ ApplicationWindow {
                             anchors.rightMargin: 14
                             visible: command.text === "" && command.preeditText === ""
                             verticalAlignment: Text.AlignVCenter
-                            text: win.past.length > 0 && !backend.busy ? qsTr("Tell me what to do, or press Up for the last one") : qsTr("Tell me what to do")
+                            text: backend.busy ? qsTr("Add something, or change your mind") : win.past.length > 0 ? qsTr("Tell me what to do, or press Up for the last one") : qsTr("Tell me what to do")
                             color: win.quiet
                             font.pixelSize: 15
                             elide: Text.ElideRight
@@ -513,11 +568,20 @@ ApplicationWindow {
                     onClicked: backend.toggleListening()
                 }
                 Choice {
+                    objectName: "add"
+                    implicitHeight: 46
+                    visible: backend.busy && command.text !== ""
+                    main: true
+                    text: qsTr("Add")
+                    focusPolicy: Qt.NoFocus
+                    onClicked: win.submit()
+                }
+                Choice {
                     objectName: "go"
                     implicitHeight: 46
                     keys: backend.busy ? "Esc" : ""
                     visible: backend.busy || (command.text !== "" && !backend.listening)
-                    main: true
+                    main: !backend.busy || command.text === ""
                     text: backend.busy ? qsTr("Stop") : qsTr("Go")
                     focusPolicy: Qt.NoFocus
                     onClicked: backend.busy ? backend.stop() : win.submit()
@@ -546,7 +610,7 @@ ApplicationWindow {
             LayoutMirroring.childrenInherit: true
             Repeater {
                 model: [
-                    { keys: "Enter", action: qsTr("Run the command") },
+                    { keys: "Enter", action: qsTr("Run the command, or add to it") },
                     { keys: "Up, Down", action: qsTr("Go through earlier commands") },
                     { keys: "Ctrl+M", action: qsTr("Speak, then again when done") },
                     { keys: "Ctrl+Enter", action: qsTr("Allow what it asks") },

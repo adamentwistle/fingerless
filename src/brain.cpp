@@ -2,6 +2,7 @@
 
 #include <QJsonDocument>
 #include <QNetworkReply>
+#include <QSslConfiguration>
 #include <QTimer>
 #include <memory>
 
@@ -76,13 +77,27 @@ void Claude::cancel() {
         m_running->abort();
 }
 
+// Connects without sending anything, so the first step doesn't wait for that.
+void Claude::getReady() {
+    const QUrl url(m_address);
+    if (m_running || url.host().isEmpty())
+        return;
+    if (url.scheme() != "https")
+        return m_network.connectToHost(url.host(), quint16(url.port(80)));
+    // It is only used again by a request that would have made the same offer.
+    QSslConfiguration offer = QSslConfiguration::defaultConfiguration();
+    offer.setAllowedNextProtocols({QSslConfiguration::ALPNProtocolHTTP2, QSslConfiguration::NextProtocolHttp1_1});
+    m_network.connectToHostEncrypted(url.host(), quint16(url.port(443)), offer);
+}
+
 void Claude::next(const QString &system, const QJsonArray &tools, const QJsonArray &messages,
                   std::function<void(const Reply &)> done) {
     const QJsonObject body{
         {"model", m_model},
         {"max_tokens", 8000},
         {"stream", true},
-        {"system", system},
+        // Marked by itself as well, because every command shares it and the tools before it, but not what follows.
+        {"system", QJsonArray{QJsonObject{{"type", "text"}, {"text", system}, {"cache_control", QJsonObject{{"type", "ephemeral"}}}}}},
         {"tools", tools},
         {"messages", messages},
         {"cache_control", QJsonObject{{"type", "ephemeral"}}},

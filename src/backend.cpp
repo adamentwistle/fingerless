@@ -1,8 +1,10 @@
 #include "backend.h"
 
+#include <QClipboard>
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
+#include <QGuiApplication>
 #include <QProcess>
 #include <QSaveFile>
 #include <QStandardPaths>
@@ -24,6 +26,7 @@ Backend::Backend(Hands *hands, Brain *brain, const QString &settings, QObject *p
     : QObject(parent), m_store(settings), m_hands(hands ? hands : new Hypruse(this)), m_brain(brain), m_agent(m_hands, m_brain ? m_brain : (m_brain = m_claude = new Claude(this))),
       m_phone(&m_store, &m_agent), m_server(&m_store, &m_agent), m_real(!hands) {
     connect(&m_agent, &Agent::changed, this, [this] {
+        m_history.follow(m_agent.log());
         emit logChanged();
         const auto &question = m_agent.question();
         if (question && question->id != m_askedId) {
@@ -67,15 +70,6 @@ Backend::Backend(Hands *hands, Brain *brain, const QString &settings, QObject *p
 
 // ---- What is going on ----
 
-QVariantList Backend::log() const {
-    QVariantList all;
-    for (const auto &exchange : m_agent.log())
-        all << QVariantMap{{"command", exchange.command}, {"answer", exchange.answer}, {"fromPhone", exchange.fromPhone},
-                           {"step", exchange.steps.isEmpty() ? tr("Starting") : exchange.steps.last()}, {"steps", exchange.steps}, {"began", exchange.began},
-                           {"seconds", exchange.seconds}};
-    return all;
-}
-
 QVariantMap Backend::question() const {
     const auto &question = m_agent.question();
     if (!question)
@@ -115,11 +109,24 @@ bool Backend::run(const QString &command) {
     return false;
 }
 
+bool Backend::add(const QString &words) {
+    say({});
+    if (m_agent.add(words))
+        return true;
+    if (m_agent.busy())
+        say(tr("Your phone started this one, so change it there, or stop it."));
+    return false;
+}
+
+void Backend::copy(const QString &text) { QGuiApplication::clipboard()->setText(text); }
+
 void Backend::expect() {
     if (m_real)
         m_voice.lookForMicrophone();
-    if (missing().isEmpty())
+    if (missing().isEmpty()) {
         m_hands->getReady();
+        m_brain->getReady();
+    }
 }
 
 void Backend::stop() { m_agent.stop(); }
@@ -178,6 +185,7 @@ QString Backend::connectTo(const QString &provider, const QString &server, const
         values["key_" + provider] = key.trimmed();
     m_store.set(values);
     useBrain();
+    m_agent.moveOn();
     emit settingsChanged();
     return m_store.problem();
 }

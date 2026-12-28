@@ -23,6 +23,8 @@ public:
     virtual void next(const QString &system, const QJsonArray &tools, const QJsonArray &messages,
                       std::function<void(const Reply &)> done) = 0;
     virtual void cancel() = 0;
+    // A command is probably on its way.
+    virtual void getReady() {}
 
 signals:
     // What the model has said so far in this turn, while it is still talking.
@@ -60,6 +62,7 @@ public:
     void next(const QString &system, const QJsonArray &tools, const QJsonArray &messages,
               std::function<void(const Reply &)> done) override;
     void cancel() override;
+    void getReady() override;
 
 private:
     void send(const QByteArray &body, int attempt, std::function<void(const Reply &)> done);
