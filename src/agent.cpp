@@ -800,23 +800,28 @@ void Agent::press(const QJsonObject &input, Done done) {
                 static const QRegularExpression sends("\\b(send|post|reply)\\b", QRegularExpression::CaseInsensitiveOption);
                 const QString words = needed && sends.match(wanted.name).hasMatch() ? m_typed.value(wanted.window) : QString();
                 show(tr("Pressing %1").arg(shorten(wanted.name, 40)));
-                locate([=, this](int index) {
-                    // Through the app itself, never the mouse, which would hit whatever is on top: our own window, for one.
-                    m_hands->call("click_ui", {{"window", wanted.window}, {"name", wanted.name}, {"index", index}, {"background", true}},
-                                  live([=, this](const Outcome &outcome) {
-                                      if (outcome.failed)
-                                          return done(outcome);
-                                      if (field && Safety::searchField(wanted.name))
-                                          m_searching << wanted.window;
-                                      else
-                                          m_searching.remove(wanted.window);
-                                      report(outcome.text, wanted.window, [done, words](const Outcome &seen) {
-                                          Outcome all = seen;
-                                          all.sure = Safety::landed(words, seen.text);
-                                          done(all);
-                                      });
-                                  }));
-                });
+                const auto go = [=, this](const Safety::Places &before) {
+                    locate([=, this](int index) {
+                        // Through the app itself, never the mouse, which would hit whatever is on top: our own window, for one.
+                        m_hands->call("click_ui", {{"window", wanted.window}, {"name", wanted.name}, {"index", index}, {"background", true}},
+                                      live([=, this](const Outcome &outcome) {
+                                          if (outcome.failed)
+                                              return done(outcome);
+                                          if (field && Safety::searchField(wanted.name))
+                                              m_searching << wanted.window;
+                                          else
+                                              m_searching.remove(wanted.window);
+                                          report(outcome.text, wanted.window, [=, this](const Outcome &seen) {
+                                              Outcome all = seen;
+                                              all.sure = Safety::landed(words, before, Safety::places(words, m_told.value(wanted.window)));
+                                              done(all);
+                                          });
+                                      }));
+                    });
+                };
+                if (words.isEmpty())
+                    return go({});
+                m_hands->call("ui", {{"window", wanted.window}, {"actionable", false}}, live([=](const Outcome &now) { go(Safety::places(words, now.text)); }));
             });
         });
     });

@@ -18,8 +18,15 @@ bool terminal(const QString &windowClass);
 bool browser(const QString &windowClass);
 
 // Windows that must never be operated: our own, where the approvals are.
-// Whether words that were just sent are now among what a window lists, and no longer in one of its fields.
-bool landed(const QString &words, const QString &listing);
+// Where some words are in what a window lists, as hypruse gives it.
+struct Places {
+    int fields = 0; // boxes to type in that hold them
+    int others = 0;
+    bool trouble = false; // something there says that a message didn't go, or hasn't yet
+};
+Places places(const QString &words, const QString &listing);
+// Whether words that were just sent have left the box, with one more of them in the chat than there was.
+bool landed(const QString &words, const Places &before, const Places &after);
 // Where Enter only works out a sum.
 bool calculator(const QString &windowClass);
 bool ours(const QString &windowClass);

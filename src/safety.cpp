@@ -1,5 +1,8 @@
 #include "safety.h"
 
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QRegularExpression>
 #include <QSet>
 #include <QStringList>
@@ -39,23 +42,25 @@ bool browser(const QString &windowClass) {
     return browsers.match(windowClass).hasMatch();
 }
 
-bool landed(const QString &words, const QString &listing) {
+Places places(const QString &words, const QString &listing) {
+    static const QRegularExpression trouble("\\b(not sent|not delivered|failed|couldn['’]?t send|sending|pending|queued|retry|resend|try again)\\b", QRegularExpression::CaseInsensitiveOption);
+    Places found;
     const QString wanted = words.simplified();
-    // A short “ok” is in many windows already, so its being there says nothing.
-    if (wanted.size() < 8)
-        return false;
-    static const QRegularExpression trouble("\\b(not sent|not delivered|failed|couldn['’]?t send|sending|retry|resend|try again)\\b", QRegularExpression::CaseInsensitiveOption);
-    static const QRegularExpression field("^\\d+\\. [^“]*(entry|text box|textbox)");
-    bool there = false;
-    for (const QString &line : listing.split('\n')) {
-        const bool holds = line.simplified().contains(wanted);
-        if (field.match(line).hasMatch() && holds)
-            return false;
-        if (trouble.match(line.simplified().remove(wanted)).hasMatch())
-            return false;
-        there = there || holds;
+    if (wanted.isEmpty())
+        return found;
+    for (const auto &value : QJsonDocument::fromJson(listing.toUtf8()).array()) {
+        const QJsonObject one = value.toObject();
+        const QString role = one["role"].toString();
+        QString text = (one["name"].toString() + ' ' + one["value"].toVariant().toString()).simplified();
+        if (text.contains(wanted))
+            ++(role.contains("entry") || role.contains("text") ? found.fields : found.others);
+        found.trouble = found.trouble || trouble.match(text.remove(wanted)).hasMatch();
     }
-    return there;
+    return found;
+}
+
+bool landed(const QString &words, const Places &before, const Places &after) {
+    return !words.simplified().isEmpty() && before.fields > 0 && after.fields == 0 && after.others > before.others && !after.trouble;
 }
 
 bool calculator(const QString &windowClass) {

@@ -179,6 +179,7 @@ public:
     QJsonArray controls;
     bool isLocked = false;
     QString active, hidden;
+    QString sent; // what pressing Send puts in the chat
     QList<QImage> pictures; // the last one stays
 
     void call(const QString &tool, const QJsonObject &arguments, Done reply) override {
@@ -195,6 +196,8 @@ public:
             return reply({QJsonDocument(controls).toJson(), {}, {}, false});
         if (tool != "screenshot")
             done << qMakePair(tool, arguments);
+        if (tool == "click_ui" && arguments["name"] == "Send" && !sent.isEmpty())
+            controls = {QJsonObject{{"role", "entry"}, {"name", "Message"}, {"x", 10}, {"y", 10}}, QJsonObject{{"role", "static"}, {"name", sent}, {"x", 10}, {"y", 5}}};
         if (tool == "screenshot" && !pictures.isEmpty()) {
             QByteArray png;
             QBuffer buffer(&png);
@@ -560,12 +563,17 @@ private slots:
     }
 
     void knowsWhetherAMessageLanded() {
-        QVERIFY(Safety::landed("Dinner was lovely", "3. static “Dinner was lovely”\n4. entry “Message”"));
-        QVERIFY(!Safety::landed("Dinner was lovely", "3. entry “Message” = Dinner was lovely\n4. static “Dinner was lovely”"));
-        QVERIFY(!Safety::landed("Dinner was lovely", "3. static “Hello”"));
-        QVERIFY(!Safety::landed("Dinner was lovely", "3. static “Dinner was lovely”\n4. button “Retry”"));
-        QVERIFY(!Safety::landed("ok", "3. static “ok”"));
-        QVERIFY(!Safety::landed("", "3. static “ok”"));
+        const auto window = [](const QJsonArray &all) { return QString::fromUtf8(QJsonDocument(all).toJson()); };
+        const QString said = "On my way";
+        const auto check = [&](const QJsonArray &before, const QJsonArray &after) { return Safety::landed(said, Safety::places(said, window(before)), Safety::places(said, window(after))); };
+        const QJsonObject draft = control("entry", "Message", 1, 1, said), box = control("entry", "Message"), bubble = control("static", said);
+        QVERIFY(check({draft}, {box, bubble}));
+        QVERIFY(check({bubble, draft}, {bubble, bubble, box}));
+        QVERIFY2(!check({bubble, draft}, {bubble, box}), "that one was there before");
+        QVERIFY2(!check({draft}, {draft}), "still in the box");
+        QVERIFY2(!check({control("text", "Message", 1, 1, said)}, {control("text", "Message", 1, 1, said)}), "a box that calls itself text");
+        QVERIFY2(!check({draft}, {box, bubble, control("static", "Pending")}), "not gone yet");
+        QVERIFY2(!check({draft}, {box}), "nowhere to be seen");
     }
 
     void endsWithTheWordsGivenInAdvance() {
@@ -607,13 +615,12 @@ private slots:
     void saysSentOnlyOnceItIsInTheChat() {
         for (const bool arrives : {true, false}) {
             Desk desk;
-            desk.hands.controls = {control("entry", "Message"), control("push button", "Send")};
+            desk.hands.controls = {control("entry", "Message", 10, 10, "Running late"), control("push button", "Send")};
             desk.brain.together = true;
             desk.brain.steps = {{"read_window", {{"window", "0xslack"}}}, {"write", {{"element", 1}, {"text", "Running late"}}}, {"press", {{"element", 2}, {"commits", true}, {"finish", "I told them."}}}};
             desk.agent.start("tell them I'm late");
             QTRY_VERIFY(desk.agent.question());
-            if (arrives)
-                desk.hands.controls << control("static", "Running late");
+            desk.hands.sent = arrives ? "Running late" : "";
             desk.agent.answer(desk.agent.question()->id, true);
             QTRY_COMPARE(desk.answer(), arrives ? QString("I told them.") : QString("All done."));
         }
