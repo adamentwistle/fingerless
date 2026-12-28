@@ -1,6 +1,6 @@
 # Maintainer: adamentwistle <https://github.com/adamentwistle>
 pkgname=fingerless
-pkgver=0.1.0
+pkgver=0.2.0
 pkgrel=1
 pkgdesc='Operates any app on a Hyprland desktop from a typed or spoken command'
 arch=('x86_64' 'aarch64')
@@ -13,7 +13,7 @@ optdepends=('tailscale: pairing with Thumbless on a phone'
             'superwhisper-bin: speaking commands'
             'wireplumber: changing the volume')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('b4075897300c93a12cf2dbff277227cfe1fd3a02772bdd95ea8f360cbbcd1803')
+sha256sums=('9be2b034582a1bd19d9fd83eb610e3d61057157e48b86a141f529793612ec331')
 
 build() {
   cd "$pkgname-$pkgver"
