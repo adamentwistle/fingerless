@@ -117,6 +117,8 @@ def verdict(before, after):
     def gap(left, right):
         return statistics.median(right) - statistics.median(left)
     found, pool, dealt = gap(before, after), before + after, random.Random(0)
+    if abs(found) < 0.005:
+        return "no difference"
     larger = 0
     for _ in range(5000):
         dealt.shuffle(pool)
