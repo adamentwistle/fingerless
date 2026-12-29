@@ -113,19 +113,20 @@ def spread(values):
 
 
 def verdict(before, after):
-    """Whether the medians differ by more than the same times would if they were dealt out at random."""
-    def gap(left, right):
-        return statistics.median(right) - statistics.median(left)
-    found, pool, dealt = gap(before, after), before + after, random.Random(0)
+    """Whether one version's times rank above the other's by more than they would if dealt out at random."""
+    def lead(left, right):
+        return sum((b > a) - (b < a) for a in left for b in right)
+    found = statistics.median(after) - statistics.median(before)
     if abs(found) < 0.005:
         return "no difference"
+    actual, pool, dealt = abs(lead(before, after)), before + after, random.Random(0)
     larger = 0
     for _ in range(5000):
         dealt.shuffle(pool)
-        larger += abs(gap(pool[:len(before)], pool[len(before):])) >= abs(found) - 1e-9
+        larger += abs(lead(pool[:len(before)], pool[len(before):])) >= actual
     chance = larger / 5000
     size = f"{abs(found):.2f} s {'slower' if found > 0 else 'faster'}"
-    return f"after is {size}" if chance < 0.05 else f"no clear difference ({size}, but chance alone does that {chance:.0%} of the time)"
+    return f"after is {size}" if chance < 0.05 else f"no clear difference ({size}, but chance alone does as much {chance:.0%} of the time)"
 
 
 def main():
