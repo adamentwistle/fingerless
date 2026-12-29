@@ -75,11 +75,15 @@ ApplicationWindow {
     property string draft: ""
 
     function submit() {
-        if (command.text.trim() === "" || backend.busy)
-            return
         const asked = command.text.trim()
-        if (backend.run(command.text)) {
-            earlier = false
+        // While one is going, what is typed is meant for it.
+        const more = backend.busy
+        if (asked === "")
+            adding = false
+        else if (more ? backend.add(asked) : backend.run(asked)) {
+            adding = false
+            if (!more)
+                earlier = false
             past = past.filter(one => one !== asked).concat([asked]).slice(-50)
             back = 0
             command.text = ""
@@ -94,6 +98,30 @@ ApplicationWindow {
         back = next
         command.text = back === 0 ? draft : past[past.length - back]
         command.cursorPosition = command.text.length
+    }
+
+    function putBack(words) {
+        command.text = words
+        back = 0
+        command.cursorPosition = words.length
+        command.forceActiveFocus()
+    }
+
+    // Whether the line is taking more words for the command that is going.
+    property bool adding: false
+    readonly property bool working: backend.busy
+    onWorkingChanged: {
+        adding = false
+        Qt.callLater(takeKeys) // Once the line shows what it is going to.
+    }
+    function addMore(words) {
+        adding = true
+        command.insert(command.length, words)
+        takeKeys()
+    }
+    function takeKeys() {
+        if (!settings)
+            (command.visible ? command : status).forceActiveFocus()
     }
 
     // A command's answer opens to show its steps.
@@ -120,6 +148,8 @@ ApplicationWindow {
             backend.cancelListening()
             startFresh()
             settings = false
+            adding = false
+            back = 0
             command.text = ""
         }
         win.hide()
@@ -138,7 +168,7 @@ ApplicationWindow {
         if (on)
             page.open()
         else
-            command.forceActiveFocus()
+            takeKeys()
     }
 
     // How long the command has been going. It doesn't run out of sight.
@@ -157,8 +187,7 @@ ApplicationWindow {
             return
         opened = true
         backend.expect()
-        if (!settings)
-            command.forceActiveFocus()
+        takeKeys()
     }
 
     Shortcut { sequences: ["F1", "Ctrl+?"]; onActivated: help.opened ? help.close() : help.open() }
@@ -219,7 +248,7 @@ ApplicationWindow {
                 id: command
                 objectName: "command"
                 Layout.fillWidth: true
-                visible: !win.settings && !backend.busy && !win.hearing
+                visible: !win.settings && (!backend.busy || win.adding) && !win.hearing
                 focus: true
                 maximumLength: 4000
                 implicitHeight: 44
@@ -236,7 +265,7 @@ ApplicationWindow {
                         anchors.fill: parent
                         visible: command.text === "" && command.preeditText === ""
                         verticalAlignment: Text.AlignVCenter
-                        text: qsTr("Tell me what to do")
+                        text: backend.busy ? qsTr("Add something, or change your mind") : qsTr("Tell me what to do")
                         color: win.quiet
                         font.pixelSize: 16
                         elide: Text.ElideRight
@@ -253,13 +282,22 @@ ApplicationWindow {
             }
             // What it is doing takes the command's place while it can't take another.
             ColumnLayout {
+                id: status
                 Layout.fillWidth: true
                 visible: !command.visible
+                // Typing is enough to say more.
+                Keys.onPressed: event => {
+                    if (backend.busy && !win.asking && !win.settings && /^[^\x00-\x20\x7f]/.test(event.text) && !(event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))) {
+                        win.addMore(event.text)
+                        event.accepted = true
+                    }
+                }
                 spacing: 1
                 Label {
                     Layout.fillWidth: true
                     visible: backend.busy && !win.settings
-                    text: backend.busy ? backend.log[backend.log.length - 1].command : ""
+                    readonly property var last: backend.busy ? backend.log[backend.log.length - 1] : null
+                    text: last === null ? "" : last.added.length > 0 ? last.added[last.added.length - 1] : last.command
                     textFormat: Text.PlainText
                     color: win.quiet
                     font.pixelSize: 12
@@ -280,7 +318,7 @@ ApplicationWindow {
                 }
             }
             Label {
-                visible: backend.busy && !win.asking && !win.settings && win.seconds > 2
+                visible: backend.busy && !win.asking && !win.settings && !win.adding && win.seconds > 2
                 Layout.rightMargin: 4
                 text: qsTr("%1 s").arg(win.seconds)
                 color: win.quiet
@@ -305,9 +343,16 @@ ApplicationWindow {
                 onClicked: win.submit()
             }
             Glyph {
+                objectName: "add"
+                visible: backend.busy && !win.asking && !win.settings && !win.adding
+                text: qsTr("Add something, or change your mind")
+                drawing: "M12 6 V18 M6 12 H18"
+                onClicked: win.addMore("")
+            }
+            Glyph {
                 objectName: "stop"
                 visible: backend.busy && !win.asking
-                main: true
+                main: !win.adding
                 solid: true
                 text: qsTr("Stop")
                 drawing: "M8.5 6.5 H15.5 A2 2 0 0 1 17.5 8.5 V15.5 A2 2 0 0 1 15.5 17.5 H8.5 A2 2 0 0 1 6.5 15.5 V8.5 A2 2 0 0 1 8.5 6.5 Z"
@@ -315,7 +360,7 @@ ApplicationWindow {
             }
             Glyph {
                 objectName: "settingsButton"
-                visible: win.settings ? !win.asking : command.visible && command.text === ""
+                visible: win.settings ? !win.asking : command.visible && command.text === "" && !backend.busy
                 text: win.settings ? qsTr("Done") : qsTr("Settings")
                 drawing: win.settings ? "M6.5 6.5 L17.5 17.5 M17.5 6.5 L6.5 17.5" : "M4 8 H11 M17 8 H20 M14 5.5 A2.5 2.5 0 1 1 14 10.5 A2.5 2.5 0 1 1 14 5.5 M4 16 H7 M13 16 H20 M10 13.5 A2.5 2.5 0 1 1 10 18.5 A2.5 2.5 0 1 1 10 13.5"
                 onClicked: win.showSettings(!win.settings)
@@ -367,6 +412,9 @@ ApplicationWindow {
                 onHeightChanged: if (following) Qt.callLater(positionViewAtEnd)
                 delegate: Exchange {
                     required property var modelData
+                    required property int index
+                    newest: index === list.count - 1
+                    onAskedAgain: win.putBack(modelData.command)
                     readonly property string key: modelData.began + "/" + modelData.command
                     width: ListView.view.width
                     exchange: modelData
@@ -588,7 +636,7 @@ ApplicationWindow {
             LayoutMirroring.childrenInherit: true
             Repeater {
                 model: [
-                    { keys: "Enter", action: qsTr("Run the command") },
+                    { keys: "Enter", action: qsTr("Run the command, or add to it") },
                     { keys: "Up, Down", action: qsTr("Go through earlier commands") },
                     { keys: "Ctrl+M", action: qsTr("Speak, then again when done") },
                     { keys: "Ctrl+Enter", action: qsTr("Allow what it asks") },

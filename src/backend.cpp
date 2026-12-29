@@ -1,8 +1,10 @@
 #include "backend.h"
 
+#include <QClipboard>
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
+#include <QGuiApplication>
 #include <QProcess>
 #include <QSaveFile>
 #include <QStandardPaths>
@@ -70,7 +72,7 @@ Backend::Backend(Hands *hands, Brain *brain, const QString &settings, QObject *p
 QVariantList Backend::log() const {
     QVariantList all;
     for (const auto &exchange : m_agent.log())
-        all << QVariantMap{{"command", exchange.command}, {"answer", exchange.answer}, {"fromPhone", exchange.fromPhone},
+        all << QVariantMap{{"command", exchange.command}, {"added", exchange.added}, {"answer", exchange.answer}, {"fromPhone", exchange.fromPhone},
                            {"step", exchange.steps.isEmpty() ? tr("Starting") : exchange.steps.last()}, {"steps", exchange.steps}, {"began", exchange.began},
                            {"seconds", exchange.seconds}};
     return all;
@@ -114,6 +116,17 @@ bool Backend::run(const QString &command) {
     say(tr("I'm still busy with the last command, so I didn't start “%1”.").arg(command));
     return false;
 }
+
+bool Backend::add(const QString &words) {
+    say({});
+    if (m_agent.add(words))
+        return true;
+    if (m_agent.busy())
+        say(tr("Your phone started this one, so change it there, or stop it."));
+    return false;
+}
+
+void Backend::copy(const QString &text) { QGuiApplication::clipboard()->setText(text); }
 
 void Backend::expect() {
     if (m_real)
@@ -186,6 +199,7 @@ QString Backend::connectTo(const QString &provider, const QString &server, const
         values["key_" + provider] = key.trimmed();
     m_store.set(values);
     useBrain();
+    m_agent.moveOn();
     emit settingsChanged();
     return m_store.problem();
 }

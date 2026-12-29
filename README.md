@@ -76,6 +76,7 @@ integration.
 </table>
 
 - **Type or talk.** You don't need a microphone. With one, press Ctrl+M and speak.
+- **Change your mind.** While it works, type "I mean Sam Lee" or "and mute the sound", and it takes that in before its next step.
 - **Out of your way.** Where an app allows it, buttons are pressed without moving your mouse.
 - **At home on Omarchy.** It follows your theme and light or dark, as they change.
 - **From a script.** `fingerless run "open the calculator"` works from a terminal or a keybinding.
@@ -146,7 +147,7 @@ A command from the phone can use the computer, but can't use it to reach back in
 
 | Key | Does |
 |---|---|
-| **Enter** | Run the command |
+| **Enter** | Run the command, or add to the one that is going |
 | **Up**, **Down** | Go through earlier commands |
 | **Ctrl+M** | Speak, then again when done |
 | **Ctrl+Enter** | Allow what it asks |
@@ -233,6 +234,7 @@ Superwhisper or any other company or project named here. Their names and logos b
 | `instant.cpp` | Knows the plain commands that need no model |
 | `dock.cpp` | Keeps the window at the top of the screen, through Hyprland |
 | `hands.cpp` | Reads windows, presses and types, through hypruse |
+| `links.cpp` | Finds the web addresses in an answer |
 | `safety.cpp` | Decides what needs your yes |
 | `phone.cpp`, `server.cpp` | Using the paired phone, and being used by it |
 | `tailnet.cpp` | Finds your phone on Tailscale |
@@ -240,6 +242,7 @@ Superwhisper or any other company or project named here. Their names and logos b
 | `Main.qml`, `Exchange.qml`, `SettingsPage.qml`, `Glyph.qml`, `Hand.qml` | Everything you see |
 
 `bin/test` builds and runs the tests. `bin/strings` updates the list of texts after you change one.
+`bin/timing origin/main` times that version against the one checked out, on your own desktop and with your own AI connection.
 `QT_LOGGING_RULES="fingerless.steps.debug=true" fingerless` logs every step, including private text on screen.
 
 </details>

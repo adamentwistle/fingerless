@@ -25,6 +25,7 @@ class Agent : public QObject {
 public:
     struct Exchange {
         QString command;
+        QStringList added; // what the user said while it was going
         QStringList steps;
         QString answer; // empty while it is going
         bool fromPhone = false;
@@ -47,8 +48,12 @@ public:
     const std::optional<Question> &question() const { return m_question; }
 
     bool start(const QString &command, bool fromPhone = false);
+    // More words for the command that is going, or a change of mind. False when there is none that takes them.
+    bool add(const QString &words);
     void stop();
     void startFresh();
+    // The next command starts a new conversation with the model, and is told in words what went before.
+    void moveOn() { m_movedOn = true; }
     // False when that question has gone.
     bool answer(int id, bool yes);
     void ask(const QString &title, const QString &detail, const QString &yes, std::function<void(bool)> then) { ask(Question{0, title, detail, yes, {}, {}, {}}, std::move(then)); }
@@ -95,17 +100,19 @@ private:
         };
     }
 
-    // Does a command that needs no thought. Otherwise calls back, with what was tried if anything was.
-    void atOnce(const QString &command, const QJsonArray &open, const QString &active, std::function<void(const QString &tried)> otherwise);
-    void begin(const QString &command, const QJsonArray &open, const QString &active, const QString &tried);
+    // Does a command that needs no thought. Otherwise calls back, with what to tell the model about it if anything was tried.
+    void atOnce(const QString &command, const QJsonArray &open, const QString &active, std::function<void(const QString &note)> otherwise);
+    void begin(const QString &command, const QJsonArray &open, const QString &active, const QString &note);
     void meant(const QString &command, const QJsonArray &open, const QString &active, std::function<void(const QString &)> then);
     void think();
+    QString recap() const;
+    QJsonArray heard();
     void setSaying(const QString &text);
     void execute(const QJsonArray &calls, int index, QJsonArray results);
     void perform(const QString &tool, const QJsonObject &input, Done done);
     void finish(const QString &answer);
     // Whether the command ends with this step if it works, so nobody will read what the window shows after it.
-    bool ending(const QJsonObject &input) const { return !m_more && m_certain && !m_wrote && !input["finish"].toString().trimmed().isEmpty(); }
+    bool ending(const QJsonObject &input) const { return !m_more && m_certain && !m_wrote && m_added.isEmpty() && !input["finish"].toString().trimmed().isEmpty(); }
     bool finishAhead(const QJsonObject &call, const Outcome &outcome, const QJsonArray &results);
 
     void windows(std::function<void(const QJsonArray &, const QString &)> then);
@@ -136,7 +143,7 @@ private:
     static QJsonArray tools(bool phone, bool direct, bool page);
     void findOpened(const QHash<QString, QString> &before, const QString &expected, bool ending, int waited, std::function<void(const QString &)> then);
     static QString system();
-    static QString said(const QString &command);
+    QJsonArray opening(const QString &command) const;
     bool openTarget(const QString &target);
     static QString describe(const QJsonArray &windows, const QString &active);
     void forgetElements();
@@ -153,6 +160,14 @@ private:
     bool m_more = false; // whether the model asked for something else straight after this
     QVector<Exchange> m_log;
     QJsonArray m_messages;
+    QJsonArray m_offered; // the tools in this conversation, which can't change during it
+    struct Past {
+        QString said, answer;
+        bool finished = false;
+    };
+    QVector<Past> m_past; // the same conversation in words, for when the messages can't be carried on
+    bool m_movedOn = false;
+    QStringList m_added; // said by the user meanwhile, and not yet passed on
     QDateTime m_lastUsed;
     std::optional<Question> m_question;
     std::function<void(bool)> m_answered;

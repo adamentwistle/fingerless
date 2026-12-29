@@ -1,0 +1,180 @@
+#!/usr/bin/env python3
+"""Times two versions of Fingerless on this desktop, turn about, with harmless commands.
+
+    bin/timing BEFORE [AFTER] [--runs 10] [--say "a command"]...
+
+BEFORE and AFTER are commits or branches; AFTER is what is checked out. Each is
+built under build/timing. Your own settings and AI connection are used, so it
+costs what the commands cost. Only times and token counts are printed. Replies
+vary by themselves, so it also says whether a difference is more than that.
+"""
+import argparse
+import os
+import pathlib
+import queue
+import random
+import re
+import socket
+import statistics
+import subprocess
+import sys
+import threading
+import time
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+SOCKET = os.path.join(os.environ.get("XDG_RUNTIME_DIR", ""), "fingerless.sock")
+COMMANDS = ["What is 18% of 240? Just tell me, without opening or reading anything.",
+            "Look up on Wikipedia how high Ben Nevis is and tell me, without opening anything."]
+TYPING = 3  # seconds between the window opening and the command, as if it were typed
+PATIENCE = 90
+TURN = re.compile(r"TURN (\d+) ms, read (\d+) new and (\d+) known, wrote (\d+)")
+
+
+def send(message=""):
+    """False when no Fingerless is running."""
+    with socket.socket(socket.AF_UNIX) as line:
+        try:
+            line.connect(SOCKET)
+        except OSError:
+            return False
+        line.sendall(message.encode())
+        return True
+
+
+def build(ref):
+    commit = subprocess.run(["git", "-C", ROOT, "rev-parse", "--verify", "--quiet", ref + "^{commit}"], capture_output=True, text=True).stdout.strip()
+    if not commit:
+        sys.exit(f"There is no commit or branch called {ref}. Try git fetch first.")
+    folder = ROOT / "build/timing" / commit[:12]
+    program = folder / "build/fingerless"
+    if not program.exists():
+        print(f"Building {ref}...", flush=True)
+        folder.mkdir(parents=True, exist_ok=True)
+        files = subprocess.run(["git", "-C", ROOT, "archive", commit], check=True, capture_output=True).stdout
+        subprocess.run(["tar", "-x", "-C", folder], input=files, check=True)
+        made = subprocess.run(["cmake", "-S", folder, "-B", folder / "build"], capture_output=True, text=True)
+        if made.returncode == 0:
+            made = subprocess.run(["cmake", "--build", folder / "build", "--target", "fingerless", "-j", str(os.cpu_count() or 1)], capture_output=True, text=True)
+        if made.returncode:
+            sys.exit(made.stdout[-2000:] + made.stderr[-2000:])
+    return program
+
+
+def once(program, command):
+    """Opens it afresh and gives it one command: (seconds to the first reply, seconds to the answer, turns), or why not."""
+    # The steps are logged by every version. They quote the screen, so they are read here and never shown or kept.
+    environment = os.environ | {"QT_LOGGING_RULES": "fingerless.steps.debug=true", "QT_FORCE_STDERR_LOGGING": "1"}
+    app = subprocess.Popen([program], env=environment, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, errors="replace")
+    heard = queue.Queue()
+
+    def listen():
+        for line in app.stderr:
+            heard.put((time.monotonic(), line))
+        heard.put((time.monotonic(), None))
+
+    threading.Thread(target=listen, daemon=True).start()
+    try:
+        deadline = time.monotonic() + 15
+        while not send():
+            if app.poll() is not None or time.monotonic() > deadline:
+                return "it didn't start"
+            time.sleep(0.05)
+        time.sleep(TYPING)
+        began = time.monotonic()
+        send("run " + command)
+        first, turns = None, []
+        while True:
+            try:
+                when, line = heard.get(timeout=max(0.01, began + PATIENCE - time.monotonic()))
+            except queue.Empty:
+                return "no answer in time (is the AI connection set up, and the screen unlocked?)"
+            if line is None:
+                return "it closed"
+            if found := TURN.search(line):
+                turns.append([int(number) for number in found.groups()])
+                first = first or when - began
+                if turns[-1][3] == 0:
+                    return "the AI provider returned an error"
+            elif "QUESTION" in line:
+                return "it asked for a yes, which this never gives"
+            elif "ANSWER after" in line:
+                return (first, when - began, turns) if turns else "it stopped before asking the AI"
+    finally:
+        app.terminate()
+        try:
+            app.wait(5)
+        except subprocess.TimeoutExpired:
+            app.kill()
+            app.wait()
+
+
+def spread(values):
+    return f"{statistics.median(values):6.2f} s  ({min(values):.2f} to {max(values):.2f})"
+
+
+def verdict(before, after):
+    """Whether one version's times rank above the other's by more than they would if dealt out at random."""
+    def lead(left, right):
+        return sum((b > a) - (b < a) for a in left for b in right)
+    found = statistics.median(after) - statistics.median(before)
+    if abs(found) < 0.005:
+        return "no difference"
+    actual, pool, dealt = abs(lead(before, after)), before + after, random.Random(0)
+    larger = 0
+    for _ in range(5000):
+        dealt.shuffle(pool)
+        larger += abs(lead(pool[:len(before)], pool[len(before):])) >= actual
+    chance = larger / 5000
+    size = f"{abs(found):.2f} s {'slower' if found > 0 else 'faster'}"
+    return f"after is {size}" if chance < 0.05 else f"no clear difference ({size}, but chance alone does as much {chance:.0%} of the time)"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("before")
+    parser.add_argument("after", nargs="?", default="HEAD")
+    parser.add_argument("--runs", type=int, default=10, help="times each command is run on each version (10)")
+    parser.add_argument("--say", action="append", metavar="COMMAND", help="a command to time instead of the usual two")
+    wanted = parser.parse_args()
+    if wanted.runs < 1:
+        parser.error("--runs has to be 1 or more")
+    if not os.environ.get("XDG_RUNTIME_DIR"):
+        sys.exit("Run this from a terminal on the desktop.")
+    if send():
+        sys.exit("Fingerless is running. Press Ctrl+Q in its window first, then try again.")
+    versions = {"before": build(wanted.before), "after": build(wanted.after)}
+    if versions["before"] == versions["after"]:
+        sys.exit("Those are the same version.")
+    print("Leave the computer alone until it is done. Ctrl+C stops it.", flush=True)
+    for command in wanted.say or COMMANDS:
+        print(f"\n“{command}”", flush=True)
+        results = {name: [] for name in versions}
+        for run in range(wanted.runs):
+            # Turn about, and in turn first, so a slow minute at the provider hits both.
+            for name in sorted(versions, reverse=run % 2 == 0):
+                result = once(versions[name], command)
+                if isinstance(result, str):
+                    print(f"  {name}, run {run + 1}: left out, {result}", flush=True)
+                else:
+                    results[name].append(result)
+        for name, all_runs in results.items():
+            if not all_runs:
+                print(f"  {name}: nothing to go by")
+                continue
+            print(f"  {name:6}  first reply {spread([one[0] for one in all_runs])}   answer {spread([one[1] for one in all_runs])}")
+            def middle(what):
+                return statistics.median(what(one) for one in all_runs)
+            # Tokens the provider stores for next time are in neither count, so those can differ for equal requests.
+            print(f"          {len(all_runs)} runs, {middle(lambda one: len(one[2])):g} turns, first turn read {middle(lambda one: one[2][0][1]):g} new and "
+                  f"{middle(lambda one: one[2][0][2]):g} cached tokens and wrote {middle(lambda one: one[2][0][3]):g}")
+            print(f"          of the first reply, {middle(lambda one: one[2][0][0] / 1000):.2f} s was waiting for the AI and {middle(lambda one: one[0] - one[2][0][0] / 1000):.2f} s was Fingerless")
+        if all(len(one) > 1 for one in results.values()):
+            for place, name in enumerate(["first reply", "answer"]):
+                print(f"  {name}: {verdict(*([one[place] for one in results[version]] for version in versions))}")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        sys.exit("\nStopped.")

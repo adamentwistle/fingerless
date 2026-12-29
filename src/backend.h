@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QColor>
 #include <QNetworkAccessManager>
 #include <QObject>
 #include <QTimer>
@@ -7,6 +8,7 @@
 
 #include "agent.h"
 #include "brain.h"
+#include "links.h"
 #include "phone.h"
 #include "server.h"
 #include "store.h"
@@ -69,6 +71,10 @@ public:
     Q_INVOKABLE bool staysOn() const { return phoneMayUse() || startsAtLogin(); }
 
     Q_INVOKABLE bool run(const QString &command);
+    // Says more to the command that is going.
+    Q_INVOKABLE bool add(const QString &words);
+    Q_INVOKABLE void copy(const QString &text);
+    Q_INVOKABLE QString linked(const QString &text, const QColor &color) const { return Links::linked(text, color.name()); }
     // The window came up, so a command is probably on its way.
     Q_INVOKABLE void expect();
     // A command is on its way, and an earlier connection may have been dropped since.
