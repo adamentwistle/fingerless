@@ -12,6 +12,7 @@
 #include <functional>
 #include <optional>
 
+#include "apps.h"
 #include "brain.h"
 #include "hands.h"
 
@@ -67,6 +68,8 @@ public:
     std::function<void(const QString &, const QString &, Done)> direct;
     // Reads a public web page without the browser. Unset in tests.
     std::function<void(const QUrl &, Done)> page;
+    // Hands a folder or web address to the desktop. False if it couldn't. Unset, that is xdg-open.
+    std::function<bool(const QString &)> opener;
     // Milliseconds an app gets to react before it is read again.
     int settle = 500;
     bool appsDescribe = true; // whether apps it opens are asked to list their controls
@@ -97,7 +100,9 @@ private:
         };
     }
 
-    void begin(const QString &command, const QJsonArray &open, const QString &active);
+    // Does a command that needs no thought. Otherwise calls back, with what to tell the model about it if anything was tried.
+    void atOnce(const QString &command, const QJsonArray &open, const QString &active, std::function<void(const QString &note)> otherwise);
+    void begin(const QString &command, const QJsonArray &open, const QString &active, const QString &note);
     void meant(const QString &command, const QJsonArray &open, const QString &active, std::function<void(const QString &)> then);
     void think();
     QString recap() const;
@@ -106,6 +111,8 @@ private:
     void execute(const QJsonArray &calls, int index, QJsonArray results);
     void perform(const QString &tool, const QJsonObject &input, Done done);
     void finish(const QString &answer);
+    // Whether the command ends with this step if it works, so nobody will read what the window shows after it.
+    bool ending(const QJsonObject &input) const { return !m_more && m_certain && !m_wrote && m_added.isEmpty() && !input["finish"].toString().trimmed().isEmpty(); }
     bool finishAhead(const QJsonObject &call, const Outcome &outcome, const QJsonArray &results);
 
     void windows(std::function<void(const QJsonArray &, const QString &)> then);
@@ -120,9 +127,10 @@ private:
     void approve(const QJsonObject &window, const QString &what, const QString &why, bool needed, Done failed, std::function<void()> then);
 
     void openApp(const QJsonObject &input, Done done);
+    void launch(const Apps::App &app, bool behind, std::function<void(const Outcome &, const QString &window)> then);
     void openUrl(const QJsonObject &input, Done done);
     void openFolder(const QJsonObject &input, Done done);
-    void openWith(const QString &target, const QString &note, const QString &title, Done done);
+    void openWith(const QString &target, const QString &note, const QString &title, bool ending, Done done);
     void see(const QJsonObject &input, Done done);
     void press(const QJsonObject &input, Done done);
     void write(const QJsonObject &input, Done done);
@@ -130,10 +138,13 @@ private:
     void key(const QJsonObject &input, Done done);
     void point(const QJsonObject &input, bool scroll, Done done);
     void window(const QJsonObject &input, Done done);
+    void arranged(const QString &action, const QString &window, int waited, std::function<void(bool)> then);
 
     static QJsonArray tools(bool phone, bool direct, bool page);
-    void findOpened(const QHash<QString, QString> &before, const QString &expected, int waited, std::function<void(const QString &)> then);
+    void findOpened(const QHash<QString, QString> &before, const QString &expected, bool ending, int waited, std::function<void(const QString &)> then);
     static QString system();
+    QJsonArray opening(const QString &command) const;
+    bool openTarget(const QString &target);
     static QString describe(const QJsonArray &windows, const QString &active);
     void forgetElements();
     const Element *element(int number) const;
