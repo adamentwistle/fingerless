@@ -120,6 +120,12 @@ void Backend::expect() {
         m_voice.lookForMicrophone();
     if (missing().isEmpty())
         m_hands->getReady();
+    connectAhead();
+}
+
+void Backend::connectAhead() {
+    if (missing().isEmpty())
+        m_brain->getReady();
 }
 
 void Backend::stop() { m_agent.stop(); }
@@ -130,8 +136,10 @@ void Backend::toggleListening() {
     say({});
     if (m_voice.state() == Voice::Listening)
         m_voice.stop();
-    else if (!m_agent.busy())
+    else if (!m_agent.busy()) {
+        connectAhead();
         m_voice.start();
+    }
 }
 
 // ---- The AI connection ----

@@ -14,6 +14,7 @@
 #include <QStandardPaths>
 #include <QTimer>
 #include <QUrl>
+#include <QVector>
 
 #include "backend.h"
 #include "dock.h"
@@ -36,17 +37,8 @@ bool tellRunning(const QString &message) {
     return true;
 }
 
-} // namespace
-
-int main(int argc, char *argv[]) {
-    // These answer without a display.
-    for (int i = 1; i < argc; ++i)
-        if (qstrcmp(argv[i], "--help") == 0 || qstrcmp(argv[i], "--version") == 0)
-            qputenv("QT_QPA_PLATFORM", "offscreen");
-    QGuiApplication app(argc, argv);
-    app.setApplicationName("fingerless");
-    app.setApplicationVersion("0.2.0");
-
+// What the command line asks for, in the words that a running copy takes.
+QString wanted(const QCoreApplication &app) {
     QCommandLineParser parser;
     parser.setApplicationDescription("Operates any app on this computer from a typed or spoken command.");
     parser.addHelpOption();
@@ -55,18 +47,33 @@ int main(int argc, char *argv[]) {
     parser.addPositionalArgument("action", "listen: start listening, or stop and run what was said. run: carry out the words that follow.", "[listen | run <command>]");
     parser.process(app);
     const QStringList words = parser.positionalArguments();
+    if (words.isEmpty())
+        return parser.isSet("background") ? "background" : "show";
+    if (words.first() == "listen" && words.size() == 1)
+        return "listen";
+    if (words.first() == "run" && words.size() > 1)
+        return "run " + words.mid(1).join(' ');
+    parser.showHelp(1);
+}
+
+} // namespace
+
+int main(int argc, char *argv[]) {
+    QCoreApplication::setApplicationName("fingerless");
+    QCoreApplication::setApplicationVersion("0.2.0");
     const bool looking = qEnvironmentVariableIsSet("OMARCHY_LOOK_SCREENSHOT");
-    QString message = parser.isSet("background") ? "background" : "show";
-    if (!words.isEmpty()) {
-        if (words.first() == "listen" && words.size() == 1)
-            message = "listen";
-        else if (words.first() == "run" && words.size() > 1)
-            message = "run " + words.mid(1).join(' ');
-        else
-            parser.showHelp(1);
+    QString message;
+    {
+        // Settled before there is a connection to the display, which takes longer than all of this. Whoever pressed a key to
+        // open the window is waiting, and --help has to work without a display.
+        int count = argc;
+        QVector<char *> copy(argv, argv + argc + 1);
+        QCoreApplication early(count, copy.data());
+        message = wanted(early);
+        if (!looking && tellRunning(message))
+            return 0;
     }
-    if (!looking && tellRunning(message))
-        return 0;
+    QGuiApplication app(argc, argv);
 
     // Matches the window to fingerless.desktop, so the compositor (Wayland app_id)
     // and the launcher pick up the installed icon. The compiled-in copy covers
