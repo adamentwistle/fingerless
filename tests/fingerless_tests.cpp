@@ -21,6 +21,7 @@
 #include "apps.h"
 #include "backend.h"
 #include "direct.h"
+#include "dock.h"
 #include "page.h"
 #include "safety.h"
 #include "tailnet.h"
@@ -1267,6 +1268,96 @@ private slots:
         QCOMPARE(lines(hypr.filePath("calls")), 3);
     }
 
+    void theDockOpensUnderTheBarOfTheFocusedScreen() {
+        const auto screen = [](bool focused, int transform, double scale) {
+            return QJsonObject{{"focused", focused}, {"width", 3840}, {"height", 2160}, {"x", 1920}, {"y", 100}, {"scale", scale},
+                               {"transform", transform}, {"reserved", QJsonArray{0, 26, 0, 0}}};
+        };
+        QVERIFY(!Dock::place({}));
+        QVERIFY(!Dock::place({screen(false, 0, 2)}));
+        const auto flat = Dock::place({screen(false, 0, 1), screen(true, 0, 2)});
+        QVERIFY(flat);
+        QCOMPARE(flat->local, QPoint(720, 34));
+        QCOMPARE(flat->global, QPoint(2640, 134));
+        // Turned on its side, it is as wide as it was high.
+        QCOMPARE(Dock::place({screen(true, 1, 2)})->local, QPoint(300, 34));
+    }
+
+    void theDockKeepsItsTopEdge() {
+        // A Hyprland that writes down what it is asked, and takes the new way of asking or only the old one.
+        const auto hyprctl = [](const QString &directory, const QByteArray &answer) {
+            const QString command = directory + "/hyprctl";
+            write(command, "#!/bin/bash\nif [[ $2 == monitors ]]; then echo '[{\"focused\":true,\"width\":1920,\"height\":1080,\"x\":0,\"y\":0,"
+                           "\"scale\":1,\"transform\":0,\"reserved\":[0,26,0,0]}]'; exit; fi\necho \"$*\" >> '" + directory.toUtf8()
+                               + "/calls'\n[[ $1 == eval || $2 == hl.* ]] && echo '" + answer + "' || echo ok\n");
+            QFile::setPermissions(command, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+            return command;
+        };
+        const auto calls = [](const QString &directory) {
+            QFile file(directory + "/calls");
+            return file.open(QIODevice::ReadOnly) ? QString::fromUtf8(file.readAll()) : QString();
+        };
+        const QString window = QString("pid:%1").arg(QCoreApplication::applicationPid());
+
+        QTemporaryDir now;
+        Dock dock(nullptr, hyprctl(now.path(), "ok"));
+        QCOMPARE(dock.rounding(), -1);
+        bool open = false;
+        dock.prepare([&] { open = true; });
+        QTRY_VERIFY(open);
+        QVERIFY(dock.rounding() > 0);
+        QVERIFY2(calls(now.path()).contains("move = '720 34'"), qPrintable(calls(now.path())));
+        // It grew by 100 around its middle, so its top went up by 50. What comes meanwhile is added up.
+        dock.grew(100);
+        dock.grew(60);
+        dock.grew(-20);
+        QTRY_COMPARE(calls(now.path()).count("relative = true"), 2);
+        QVERIFY(calls(now.path()).contains("x = 0, y = 50, relative = true, window = '" + window + "'"));
+        QVERIFY(calls(now.path()).contains("x = 0, y = 20, relative = true"));
+        // Hyprland forgets the rule when its configuration is reloaded, so every opening gives it again.
+        open = false;
+        dock.prepare([&] { open = true; });
+        QTRY_VERIFY(open);
+        QCOMPARE(calls(now.path()).count("hl.window_rule"), 2);
+
+        // One too busy to answer at once still gets the move, only later.
+        QTemporaryDir busy;
+        const QString late = hyprctl(busy.path(), "ok");
+        QFile script(late);
+        QVERIFY(script.open(QIODevice::ReadOnly));
+        const QByteArray body = script.readAll().replace("#!/bin/bash\n", "#!/bin/bash\nsleep 0.8\n");
+        script.close();
+        QVERIFY(write(late, body));
+        Dock slow(nullptr, late);
+        slow.grew(100);
+        QTRY_VERIFY(calls(busy.path()).contains("y = 50, relative = true"));
+        // Too busy to say where its screens are, it is taken to have the same ones as last time.
+        open = false;
+        slow.prepare([&] { open = true; });
+        QTRY_VERIFY(open);
+        QVERIFY(write(late, QByteArray(body).replace("then echo", "then sleep 9; echo")));
+        open = false;
+        slow.prepare([&] { open = true; });
+        QTRY_VERIFY(open);
+        QCOMPARE(calls(busy.path()).count("move = '720 34'"), 2);
+
+        QTemporaryDir before;
+        Dock old(nullptr, hyprctl(before.path(), "error"));
+        open = false;
+        old.prepare([&] { open = true; });
+        QTRY_VERIFY(open);
+        QCOMPARE(old.rounding(), -1);
+        QTRY_VERIFY(calls(before.path()).contains("dispatch movewindowpixel exact 720 34," + window));
+        old.grew(-40);
+        QTRY_VERIFY(calls(before.path()).contains("dispatch movewindowpixel 0 -20," + window));
+
+        // A Hyprland that can't be reached still lets the window open.
+        Dock none(nullptr, "/nonexistent/hyprctl");
+        open = false;
+        none.prepare([&] { open = true; });
+        QTRY_VERIFY(open);
+    }
+
     void themeReachesHyprlandOnceItListens() {
         QTemporaryDir dir, hypr;
         const QString command = fakeHyprctl(hypr.path());
@@ -1408,6 +1499,7 @@ private slots:
         Backend backend(&hands, &brain, dir.filePath("settings.json"));
         backend.agent()->settle = 0;
         backend.connectTo("anthropic", "", "k", "");
+        Dock dock;
 
         QQmlApplicationEngine engine;
         QStringList warnings;
@@ -1418,6 +1510,7 @@ private slots:
         engine.rootContext()->setContextProperty("translator", &translator);
         engine.rootContext()->setContextProperty("theme", &theme);
         engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("dock", &dock);
         engine.load(QUrl("qrc:/Main.qml"));
         QVERIFY(!engine.rootObjects().isEmpty());
         auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
@@ -1427,6 +1520,8 @@ private slots:
         window->requestActivate();
         QVERIFY(QTest::qWaitForWindowActive(window));
 
+        // At rest it is one line and nothing else.
+        QCOMPARE(window->height(), 60);
         // A command typed into the window, and the question it leads to.
         hands.controls = {control("push button", "Send")};
         brain.steps = {{"read_window", {{"window", "0xslack"}}}, {"press", {{"element", 1}}}};
@@ -1437,6 +1532,10 @@ private slots:
         QVERIFY(card);
         QTRY_VERIFY(card->isVisible());
         QCOMPARE(item(window->contentItem(), "questionTitle")->property("text").toString(), QString("Press “Send”?"));
+        // It opens as far as the question needs, so both answers are in the window.
+        auto *no = item(window->contentItem(), "no");
+        QTRY_VERIFY(no->mapToScene(QPointF(0, no->height())).y() < window->height());
+        QCOMPARE(window->minimumHeight(), window->maximumHeight());
         // Neither a stray Enter nor a key pressed the moment it appears is a yes.
         QTest::keyClick(window, Qt::Key_Return);
         QTest::keyClick(window, Qt::Key_Return, Qt::ControlModifier);
@@ -1448,6 +1547,9 @@ private slots:
         QTRY_VERIFY(!backend.busy());
         QCOMPARE(hands.tools(), QStringList{"click_ui"});
         QTRY_VERIFY(!card->isVisible());
+        // The answer shows below the line, which takes the next command at once.
+        QTRY_VERIFY(item(window->contentItem(), "answer"));
+        QTRY_VERIFY(window->height() > 100 && window->height() < 300);
 
         // Up brings the last command back, and Down what was being written.
         auto *line = item(window->contentItem(), "command");
@@ -1462,6 +1564,7 @@ private slots:
         auto *help = window->findChild<QObject *>("help");
         QTest::keyClick(window, Qt::Key_F1);
         QTRY_VERIFY(help->property("opened").toBool());
+        QTRY_VERIFY(window->height() > help->property("height").toInt());
         // A Material popup animates out: `opened` drops at once, `visible` after.
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!help->property("visible").toBool());
@@ -1470,6 +1573,27 @@ private slots:
         QTRY_VERIFY(item(window->contentItem(), "save")->isVisible());
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(item(window->contentItem(), "command")->isVisible());
+
+        // While one is going the line says what it is doing, until something is typed for it.
+        brain.hang = true;
+        line->setProperty("text", "a long one");
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_VERIFY(!line->isVisible());
+        QTest::keyClick(window, 'n');
+        QTest::keyClick(window, 'o');
+        QTRY_VERIFY(line->isVisible());
+        QCOMPARE(line->property("text").toString(), QString("no"));
+        QTest::keyClick(window, Qt::Key_Return);
+        QCOMPARE(backend.agent()->log().last().added, QStringList{"no"});
+        QTRY_VERIFY(!line->isVisible());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QVERIFY(!backend.busy());
+        QTRY_VERIFY(line->isVisible());
+        QCOMPARE(line->property("text").toString(), QString());
+
+        // Starting afresh closes it to one line again.
+        QTest::keyClick(window, Qt::Key_N, Qt::ControlModifier);
+        QTRY_COMPARE(window->height(), 60);
 
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);
@@ -1610,7 +1734,7 @@ private slots:
         QVERIFY(body.contains("cache_control"));
     }
 
-    // ---- What the window lists ----
+    // ---- What an answer links to ----
 
     void linksOpenWhatTheyShow_data() {
         QTest::addColumn<QString>("text");
@@ -1625,7 +1749,7 @@ private slots:
     void linksOpenWhatTheyShow() {
         QFETCH(QString, text);
         QFETCH(QStringList, links);
-        const QString html = History::linked(text, "#abcdef");
+        const QString html = Links::linked(text, "#abcdef");
         QCOMPARE(html.isEmpty(), links.isEmpty());
         static const QRegularExpression link("<a href=\"([^\"]*)\" style=\"color: #abcdef\">([^<]*)</a>");
         QStringList found;
@@ -1640,78 +1764,6 @@ private slots:
             document.setHtml(html);
             QCOMPARE(document.toPlainText(), text);
         }
-    }
-
-    void onlyWhatChangedIsRedrawn() {
-        const auto one = [](int id, const QString &answer = {}) {
-            Agent::Exchange made;
-            made.id = id;
-            made.answer = answer;
-            return made;
-        };
-        History history;
-        QSignalSpy changed(&history, &History::dataChanged), added(&history, &History::rowsInserted), removed(&history, &History::rowsRemoved), reset(&history, &History::modelReset);
-        history.follow({one(1), one(2)});
-        history.follow({one(1), one(2, "Done.")});
-        QCOMPARE(changed.count(), 1);
-        QCOMPARE(changed.first().first().toModelIndex().row(), 1);
-        history.follow({one(2, "Done."), one(3)});
-        QCOMPARE(history.rowCount(), 2);
-        QCOMPARE(history.data(history.index(1), Qt::UserRole).toMap()["id"].toInt(), 3);
-        history.follow({});
-        QCOMPARE(history.rowCount(), 0);
-        QCOMPARE(added.count(), 2);
-        QCOMPARE(removed.count(), 2);
-        QCOMPARE(reset.count(), 0);
-    }
-
-    // Reading an earlier answer isn't interrupted by a command that is still going.
-    void theLogStaysPutWhileItWorks() {
-        QTemporaryDir dir;
-        Translator translator(dir.path() + "/language");
-        QCoreApplication::installTranslator(&translator);
-        Theme theme(dir.path());
-        FakeHands hands;
-        FakeBrain brain;
-        Backend backend(&hands, &brain, dir.filePath("settings.json"));
-        backend.agent()->settle = 0;
-        backend.connectTo("anthropic", "", "k", "");
-        QQmlApplicationEngine engine;
-        engine.rootContext()->setContextProperty("translator", &translator);
-        engine.rootContext()->setContextProperty("theme", &theme);
-        engine.rootContext()->setContextProperty("backend", &backend);
-        engine.load(QUrl("qrc:/Main.qml"));
-        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().value(0));
-        QVERIFY(window);
-        window->show();
-        QVERIFY(QTest::qWaitForWindowExposed(window));
-
-        for (int i = 0; i < 15; ++i)
-            QVERIFY(backend.run(QString("command %1").arg(i)));
-        brain.hang = true;
-        QVERIFY(backend.run("a long one"));
-        auto *list = item(window->contentItem(), "list");
-        QTRY_VERIFY(list->property("contentY").toDouble() > 200);
-        QTest::qWait(50);
-        list->setProperty("following", false);
-        list->setProperty("contentY", list->property("contentY").toDouble() - 150);
-        const double at = list->property("contentY").toDouble();
-        auto *seen = item(list, "answer");
-        QVERIFY(seen);
-        QPointer<QQuickItem> kept = seen;
-        backend.agent()->show("Reading the window");
-        backend.agent()->show("Typing");
-        // Enter adds to the one that is going.
-        auto *line = item(window->contentItem(), "command");
-        line->setProperty("text", "and then this");
-        QVERIFY(QMetaObject::invokeMethod(window, "submit"));
-        QCOMPARE(line->property("text").toString(), QString());
-        QCOMPARE(backend.agent()->log().last().added, QStringList{"and then this"});
-        QTest::qWait(50);
-        QCOMPARE(list->property("contentY").toDouble(), at);
-        QVERIFY(kept); // and so is anything selected in it
-        backend.stop();
-        QCoreApplication::removeTranslator(&translator);
     }
 };
 

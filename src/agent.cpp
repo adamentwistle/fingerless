@@ -92,7 +92,6 @@ bool Agent::start(const QString &command, bool fromPhone) {
     m_searching.clear();
     m_added.clear();
     Exchange exchange;
-    exchange.id = ++m_lastExchange;
     exchange.command = command.trimmed();
     exchange.fromPhone = fromPhone;
     exchange.began = QDateTime::currentSecsSinceEpoch();

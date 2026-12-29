@@ -1,6 +1,8 @@
 <RCC>
     <qresource prefix="/">
         <file alias="Main.qml">Main.qml</file>
+        <file alias="Exchange.qml">Exchange.qml</file>
+        <file alias="Glyph.qml">Glyph.qml</file>
         <file alias="Hand.qml">Hand.qml</file>
         <file alias="SettingsPage.qml">SettingsPage.qml</file>
         <file alias="Choice.qml">Choice.qml</file>

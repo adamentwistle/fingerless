@@ -23,7 +23,6 @@ class Agent : public QObject {
 
 public:
     struct Exchange {
-        int id = 0;
         QString command;
         QStringList added; // what the user said while it was going
         QStringList steps;
@@ -31,7 +30,6 @@ public:
         bool fromPhone = false;
         qint64 began = 0;
         int seconds = 0;
-        bool operator==(const Exchange &) const = default;
     };
     struct Question {
         int id = 0;
@@ -159,7 +157,6 @@ private:
     QVector<Past> m_past; // the same conversation in words, for when the messages can't be carried on
     bool m_movedOn = false;
     QStringList m_added; // said by the user meanwhile, and not yet passed on
-    int m_lastExchange = 0;
     QDateTime m_lastUsed;
     std::optional<Question> m_question;
     std::function<void(bool)> m_answered;

@@ -8,7 +8,7 @@
 
 #include "agent.h"
 #include "brain.h"
-#include "history.h"
+#include "links.h"
 #include "phone.h"
 #include "server.h"
 #include "store.h"
@@ -18,8 +18,7 @@
 class Backend : public QObject {
     Q_OBJECT
     Q_PROPERTY(QString saying READ saying NOTIFY sayingChanged)
-    Q_PROPERTY(QAbstractItemModel *log READ log CONSTANT)
-    Q_PROPERTY(double began READ began NOTIFY logChanged)
+    Q_PROPERTY(QVariantList log READ log NOTIFY logChanged)
     Q_PROPERTY(QVariantMap question READ question NOTIFY logChanged)
     Q_PROPERTY(bool busy READ busy NOTIFY logChanged)
     Q_PROPERTY(bool listening READ listening NOTIFY voiceChanged)
@@ -45,8 +44,7 @@ public:
     // Tests pass a settings file, fake hands and a fake brain, and stay off the network.
     explicit Backend(Hands *hands = nullptr, Brain *brain = nullptr, const QString &settings = {}, QObject *parent = nullptr);
 
-    QAbstractItemModel *log() { return &m_history; }
-    double began() const { return m_agent.log().isEmpty() ? 0 : double(m_agent.log().last().began); }
+    QVariantList log() const;
     QString saying() const { return m_agent.saying(); }
     QVariantMap question() const;
     bool busy() const { return m_agent.busy(); }
@@ -76,7 +74,7 @@ public:
     // Says more to the command that is going.
     Q_INVOKABLE bool add(const QString &words);
     Q_INVOKABLE void copy(const QString &text);
-    Q_INVOKABLE QString linked(const QString &text, const QColor &color) const { return History::linked(text, color.name()); }
+    Q_INVOKABLE QString linked(const QString &text, const QColor &color) const { return Links::linked(text, color.name()); }
     // The window came up, so a command is probably on its way.
     Q_INVOKABLE void expect();
     Q_INVOKABLE void stop();
@@ -122,7 +120,6 @@ private:
     Claude *m_claude = nullptr;
     QNetworkAccessManager m_pages; // apart from the AI connection, so neither ever sees the other's
     Agent m_agent;
-    History m_history;
     Phone m_phone;
     Server m_server;
     Voice m_voice;

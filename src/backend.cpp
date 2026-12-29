@@ -26,7 +26,6 @@ Backend::Backend(Hands *hands, Brain *brain, const QString &settings, QObject *p
     : QObject(parent), m_store(settings), m_hands(hands ? hands : new Hypruse(this)), m_brain(brain), m_agent(m_hands, m_brain ? m_brain : (m_brain = m_claude = new Claude(this))),
       m_phone(&m_store, &m_agent), m_server(&m_store, &m_agent), m_real(!hands) {
     connect(&m_agent, &Agent::changed, this, [this] {
-        m_history.follow(m_agent.log());
         emit logChanged();
         const auto &question = m_agent.question();
         if (question && question->id != m_askedId) {
@@ -69,6 +68,15 @@ Backend::Backend(Hands *hands, Brain *brain, const QString &settings, QObject *p
 }
 
 // ---- What is going on ----
+
+QVariantList Backend::log() const {
+    QVariantList all;
+    for (const auto &exchange : m_agent.log())
+        all << QVariantMap{{"command", exchange.command}, {"added", exchange.added}, {"answer", exchange.answer}, {"fromPhone", exchange.fromPhone},
+                           {"step", exchange.steps.isEmpty() ? tr("Starting") : exchange.steps.last()}, {"steps", exchange.steps}, {"began", exchange.began},
+                           {"seconds", exchange.seconds}};
+    return all;
+}
 
 QVariantMap Backend::question() const {
     const auto &question = m_agent.question();
