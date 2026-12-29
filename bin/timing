@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
 """Times two versions of Fingerless on this desktop, turn about, with harmless commands.
 
-    bin/timing BEFORE [AFTER] [--runs 5] [--say "a command"]...
+    bin/timing BEFORE [AFTER] [--runs 10] [--say "a command"]...
 
 BEFORE and AFTER are commits or branches; AFTER is what is checked out. Each is
 built under build/timing. Your own settings and AI connection are used, so it
-costs what the commands cost. Only times and token counts are printed.
+costs what the commands cost. Only times and token counts are printed. Replies
+vary by themselves, so it also says whether a difference is more than that.
 """
 import argparse
 import os
 import pathlib
 import queue
+import random
 import re
 import socket
 import statistics
@@ -110,11 +112,25 @@ def spread(values):
     return f"{statistics.median(values):6.2f} s  ({min(values):.2f} to {max(values):.2f})"
 
 
+def verdict(before, after):
+    """Whether the medians differ by more than the same times would if they were dealt out at random."""
+    def gap(left, right):
+        return statistics.median(right) - statistics.median(left)
+    found, pool, dealt = gap(before, after), before + after, random.Random(0)
+    larger = 0
+    for _ in range(5000):
+        dealt.shuffle(pool)
+        larger += abs(gap(pool[:len(before)], pool[len(before):])) >= abs(found) - 1e-9
+    chance = larger / 5000
+    size = f"{abs(found):.2f} s {'slower' if found > 0 else 'faster'}"
+    return f"after is {size}" if chance < 0.05 else f"no clear difference ({size}, but chance alone does that {chance:.0%} of the time)"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("before")
     parser.add_argument("after", nargs="?", default="HEAD")
-    parser.add_argument("--runs", type=int, default=5, help="times each command is run on each version (5)")
+    parser.add_argument("--runs", type=int, default=10, help="times each command is run on each version (10)")
     parser.add_argument("--say", action="append", metavar="COMMAND", help="a command to time instead of the usual two")
     wanted = parser.parse_args()
     if wanted.runs < 1:
@@ -143,8 +159,15 @@ def main():
                 print(f"  {name}: nothing to go by")
                 continue
             print(f"  {name:6}  first reply {spread([one[0] for one in all_runs])}   answer {spread([one[1] for one in all_runs])}")
-            print(f"          {len(all_runs)} runs, {statistics.median(len(one[2]) for one in all_runs):g} turns, first turn read "
-                  f"{statistics.median(one[2][0][1] for one in all_runs):g} new and {statistics.median(one[2][0][2] for one in all_runs):g} cached tokens")
+            def middle(what):
+                return statistics.median(what(one) for one in all_runs)
+            # Tokens the provider stores for next time are in neither count, so those can differ for equal requests.
+            print(f"          {len(all_runs)} runs, {middle(lambda one: len(one[2])):g} turns, first turn read {middle(lambda one: one[2][0][1]):g} new and "
+                  f"{middle(lambda one: one[2][0][2]):g} cached tokens and wrote {middle(lambda one: one[2][0][3]):g}")
+            print(f"          of the first reply, {middle(lambda one: one[2][0][0] / 1000):.2f} s was waiting for the AI and {middle(lambda one: one[0] - one[2][0][0] / 1000):.2f} s was Fingerless")
+        if all(len(one) > 1 for one in results.values()):
+            for place, name in enumerate(["first reply", "answer"]):
+                print(f"  {name}: {verdict(*([one[place] for one in results[version]] for version in versions))}")
 
 
 if __name__ == "__main__":
