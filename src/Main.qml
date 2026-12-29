@@ -149,6 +149,7 @@ ApplicationWindow {
             startFresh()
             settings = false
             adding = false
+            back = 0
             command.text = ""
         }
         win.hide()
