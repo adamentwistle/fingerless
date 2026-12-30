@@ -100,6 +100,8 @@ bool Agent::start(const QString &command, bool fromPhone) {
     if (m_log.size() > 20)
         m_log.removeFirst();
     emit changed();
+    if (warm && page)
+        warm(exchange.command);
     if (m_lastUsed.isValid() && m_lastUsed.secsTo(QDateTime::currentDateTime()) > kRemembers) {
         m_messages = {};
         m_past.clear();

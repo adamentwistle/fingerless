@@ -68,6 +68,8 @@ public:
     std::function<void(const QString &, const QString &, Done)> direct;
     // Reads a public web page without the browser. Unset in tests.
     std::function<void(const QUrl &, Done)> page;
+    // Gets ready to read the pages a command names, while the model is still deciding. Unset in tests.
+    std::function<void(const QString &)> warm;
     // Hands a folder or web address to the desktop. False if it couldn't. Unset, that is xdg-open.
     std::function<bool(const QString &)> opener;
     // Milliseconds an app gets to react before it is read again.

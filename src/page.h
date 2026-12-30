@@ -19,5 +19,10 @@ bool open(const QHostAddress &address);
 QString words(const QString &html);
 
 void read(QObject *parent, QNetworkAccessManager *network, const QUrl &url, Done done);
+// The sites a command names, which read_page is likely to be asked for. Only Wikipedia so far: anything
+// that merely looks like an address, such as notes.md, would mean contacting a stranger for nothing.
+QStringList named(const QString &command, const QString &language);
+// Connects to a site without asking it for anything, so the page read soon after doesn't wait for that.
+void warm(QObject *parent, QNetworkAccessManager *network, const QString &host);
 
 } // namespace Page

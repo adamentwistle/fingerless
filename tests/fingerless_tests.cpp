@@ -332,7 +332,15 @@ class FingerlessTests : public QObject {
     Q_OBJECT
 
 private slots:
-    void initTestCase() { QQuickStyle::setStyle("Material"); }
+    void initTestCase() {
+        QQuickStyle::setStyle("Material");
+        // The apps installed here would change what a plain command does: with Slack installed, “open slack” never
+        // reaches the model. Tests that need launcher entries make their own.
+        QVERIFY(m_noApps.isValid());
+        qputenv("XDG_DATA_HOME", m_noApps.path().toUtf8());
+        qputenv("XDG_DATA_DIRS", m_noApps.path().toUtf8());
+        QVERIFY(Apps::all().isEmpty());
+    }
 
     // ---- What the model says ----
 
@@ -400,6 +408,15 @@ private slots:
         Page::words(QString("<!--<script><nav <").repeated(100000));
         QVERIFY2(took.elapsed() < 2000, qPrintable(QString::number(took.elapsed())));
         QCOMPARE(Page::words(page), QString("Ben Nevis\nIt is 1,345 metres & Scottish.\nHeight | 1,345 m |"));
+    }
+
+    void getsReadyForTheSitesACommandNames() {
+        QCOMPARE(Page::named("Look up on Wikipedia how high Ben Nevis is", "en"), QStringList{"en.wikipedia.org"});
+        QCOMPARE(Page::named("what does wikipedia's page say", "de"), QStringList({"en.wikipedia.org", "de.wikipedia.org"}));
+        // Only Wikipedia itself, and nothing that merely looks like an address.
+        for (const QString command : {"What is 18% of 240?", "Open notes.md and readme.io", "Open wikipedians.txt", ""})
+            QVERIFY2(Page::named(command, "en").isEmpty(), qPrintable(command));
+        QCOMPARE(Page::named("Wikipedia", "x.evil.com/"), QStringList{"en.wikipedia.org"});
     }
 
     void onlyOpensFoldersAtHome() {
@@ -1977,6 +1994,9 @@ private slots:
             QCOMPARE(document.toPlainText(), text);
         }
     }
+
+private:
+    QTemporaryDir m_noApps;
 };
 
 QTEST_MAIN(FingerlessTests)
