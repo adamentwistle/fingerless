@@ -14,7 +14,7 @@
 namespace {
 
 constexpr qint64 kMostBytes = 2 * 1024 * 1024;
-constexpr int kMostWords = 8000; // characters. Every one is read again by the model before it can answer, so more costs seconds.
+constexpr int kMostWords = 24000; // characters
 constexpr int kPatience = 8000; // for the next bit of it
 constexpr int kLongest = 15000; // for all of it
 
@@ -63,7 +63,7 @@ void get(QObject *parent, QNetworkAccessManager *network, const QUrl &url, int h
             const QString text = decoder(body), words = type.startsWith("text/html") ? Page::words(text) : text.trimmed();
             if (words.size() < 200)
                 return done(bad("There was next to nothing to read there, so it may only work in a browser."));
-            done({"From " + url.toString() + ":\n<screen>\n" + words.left(kMostWords) + (words.size() > kMostWords ? "\n(There is more. If the answer is not above, open it in the browser.)" : "") + "\n</screen>", {}, {}, false});
+            done({"From " + url.toString() + ":\n<screen>\n" + words.left(kMostWords) + (words.size() > kMostWords ? "\n(There is more.)" : "") + "\n</screen>", {}, {}, false});
         });
     });
 }
