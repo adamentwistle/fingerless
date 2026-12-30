@@ -54,6 +54,9 @@ Android. **Pair the two and either one can use the other.**
 | **Control the sound** | "Turn the volume down to 30 percent", "skip this song" |
 | **From your phone** | "On my computer, open the slides and put them full screen" |
 
+Plain ones, such as "open the calculator", "open my Downloads", "volume 30" or "pause the music", are done on the spot, without
+asking the AI. Everything else goes to the model you chose, and each step it takes costs a second or more.
+
 It works the windows the way you do, by reading them and pressing things. So it isn't limited to apps with a special
 integration.
 
@@ -151,7 +154,7 @@ A command from the phone can use the computer, but can't use it to reach back in
 | **Esc** | Say no, stop, or close |
 | **Ctrl+N** | Start afresh |
 | **Ctrl+,** | Settings |
-| **Ctrl+W** | Close the window. Once paired, it keeps running for the phone |
+| **Ctrl+W** | Close the window. It stays ready for half an hour so it opens at once, or for good once paired |
 | **Ctrl+Q** | Quit |
 | **F1** | Show these |
 
@@ -185,7 +188,7 @@ in it, and it refuses any address on your own computer or network. Ask it to *sh
 
 | | |
 |---|---|
-| **What leaves your computer** | While a command runs, the names of your open windows, the text and pictures of those it works in, and the names of the files in a folder you ask it to open, go to the AI provider you chose, and through OpenRouter also to the maker of the model. Opening the window already connects to the provider, to save time, but sends nothing. When it looks something up, the website sees an ordinary visit from your address. |
+| **What leaves your computer** | While a command runs, the names of your open windows, the text and pictures of those it works in, and the names of the files in a folder you ask it to open, go to the AI provider you chose, and through OpenRouter also to the maker of the model. When it looks something up, the website sees an ordinary visit from your address. A plain command done on the spot sends nothing, but the AI is told of it if you follow it with another within ten minutes. Opening the window connects to the provider, without sending anything yet. |
 | **Your voice** | Goes through [Superwhisper](https://superwhisper.com), which comes with Omarchy. Unless you picked an offline model there, the recording goes to its service. Each spoken command stays in its history. |
 | **Your phone** | The connection goes over Tailscale and nowhere else, and only the paired phone's key is accepted. |
 | **Passwords** | It refuses to type into password fields. |
@@ -228,6 +231,7 @@ Superwhisper or any other company or project named here. Their names and logos b
 |---|---|
 | `agent.cpp` | The loop: ask the model, do the step, show it the window again |
 | `brain.cpp` | Talks to the model |
+| `instant.cpp` | Knows the plain commands that need no model |
 | `dock.cpp` | Keeps the window at the top of the screen, through Hyprland |
 | `hands.cpp` | Reads windows, presses and types, through hypruse |
 | `links.cpp` | Finds the web addresses in an answer |

@@ -141,11 +141,28 @@ ApplicationWindow {
     // Qt.exit, because Qt.quit asks the window to close first, which may only
     // hide it.
     function leave() {
-        if (backend.staysOn())
-            win.hide()
-        else
-            Qt.exit(0)
+        if (!backend.staysOn()) {
+            if (backend.busy)
+                return Qt.exit(0)
+            // It opens again as new, only without the wait.
+            backend.cancelListening()
+            startFresh()
+            settings = false
+            adding = false
+            back = 0
+            command.text = ""
+        }
+        win.hide()
     }
+    // Ready for the next time, but not for good unless that was asked for.
+    Timer {
+        objectName: "resting"
+        interval: 30 * 60 * 1000
+        repeat: true
+        running: !win.visible && win.opened
+        onTriggered: if (!backend.staysOn() && !backend.busy) Qt.exit(0)
+    }
+    property bool opened: false
     function showSettings(on) {
         settings = on
         if (on)
@@ -168,6 +185,7 @@ ApplicationWindow {
     onVisibleChanged: {
         if (!visible)
             return
+        opened = true
         backend.expect()
         takeKeys()
     }
@@ -254,7 +272,11 @@ ApplicationWindow {
                     }
                 }
                 onAccepted: win.submit()
-                onTextEdited: win.back = 0
+                onTextEdited: {
+                    win.back = 0
+                    if (text.length === 1)
+                        backend.connectAhead()
+                }
                 Keys.onUpPressed: win.recall(1)
                 Keys.onDownPressed: win.recall(-1)
             }

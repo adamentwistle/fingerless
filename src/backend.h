@@ -77,9 +77,11 @@ public:
     Q_INVOKABLE QString linked(const QString &text, const QColor &color) const { return Links::linked(text, color.name()); }
     // The window came up, so a command is probably on its way.
     Q_INVOKABLE void expect();
+    // A command is on its way, and an earlier connection may have been dropped since.
+    Q_INVOKABLE void connectAhead();
     Q_INVOKABLE void stop();
     Q_INVOKABLE void answer(int id, bool yes);
-    Q_INVOKABLE void startFresh() { m_agent.startFresh(); }
+    Q_INVOKABLE void startFresh() { say({}); m_agent.startFresh(); }
     Q_INVOKABLE void toggleListening();
     Q_INVOKABLE void cancelListening() { m_voice.cancel(); }
 

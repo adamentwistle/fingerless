@@ -13,6 +13,7 @@
 
 #include "apps.h"
 #include "direct.h"
+#include "instant.h"
 #include "safety.h"
 
 // Off unless asked for with QT_LOGGING_RULES="fingerless.steps.debug=true", since it
@@ -119,19 +120,110 @@ bool Agent::start(const QString &command, bool fromPhone) {
     m_hands->locked(live([this, command](bool locked) {
         if (locked)
             return finish(tr("This computer is locked. Unlock it first."));
-        windows([this, command](const QJsonArray &open, const QString &active) { begin(command, open, active); });
+        windows([this, command](const QJsonArray &open, const QString &active) {
+            atOnce(command, open, active, [=, this](const QString &note) { begin(command, open, active, note); });
+        });
     }));
     return true;
 }
 
-void Agent::begin(const QString &command, const QJsonArray &open, const QString &active) {
+void Agent::atOnce(const QString &command, const QJsonArray &open, const QString &active, std::function<void(const QString &)> otherwise) {
+    const auto wish = Instant::read(command);
+    // Words that may answer a question only make sense beside it.
+    const bool answering = !m_past.isEmpty() && m_past.last().answer.contains('?');
+    if (!wish || answering || !m_added.isEmpty())
+        return otherwise({});
+    const auto unsure = [](const QString &what) { return "This was already tried for them, and it isn't certain that it worked:\n<screen>\n" + what + "\n</screen>"; };
+    const auto finished = [this, command](const QString &answer) {
+        // They have said more meanwhile, which needs the model, and the windows as they are now.
+        if (!m_added.isEmpty())
+            return windows([=, this](const QJsonArray &open, const QString &active) {
+                begin(command, open, active, "This was already done for them, so don't do it again:\n<screen>\n" + answer + "\n</screen>");
+            });
+        // The next command may be about this one.
+        m_messages << QJsonObject{{"role", "user"}, {"content", opening(command)}}
+                   << QJsonObject{{"role", "assistant"}, {"content", QJsonArray{text(answer)}}};
+        finish(answer);
+    };
+    if (wish->kind != Instant::Wish::Open) {
+        if (!direct)
+            return otherwise({});
+        const bool volume = wish->kind == Instant::Wish::Volume;
+        show(volume ? tr("Changing the volume") : tr("Controlling what is playing"));
+        return direct(volume ? "volume" : "media", wish->value, live([=, value = wish->value](const Outcome &outcome) {
+            if (outcome.failed || !outcome.sure)
+                return otherwise(unsure("control " + value + ": " + outcome.text));
+            finished(volume ? outcome.text : value == "pause" ? tr("Paused.") : value == "play" ? tr("It's playing.") : value == "next" ? tr("Skipped.") : tr("Went back one."));
+        }));
+    }
+    if (const Apps::App app = Instant::app(wish->value, Apps::all()); !app.command.isEmpty()) {
+        // Some launcher entries act at once, and those are asked about.
+        if (Safety::riskyLabel(app.name))
+            return otherwise({});
+        QStringList already;
+        bool perhaps = false; // A web app's window doesn't say which launcher entry it came from, only what it shows.
+        for (const auto &value : open) {
+            const QJsonObject window = value.toObject();
+            if (window["class"].toString().compare(app.windowClass, Qt::CaseInsensitive) == 0)
+                already << window["address"].toString();
+            else if ((window["title"].toString() + '\n' + window["class"].toString()).contains(app.name, Qt::CaseInsensitive))
+                perhaps = true;
+        }
+        if (already.isEmpty() && perhaps)
+            return otherwise({});
+        const QString isOpen = tr("%1 is open.").arg(app.name);
+        if (already.isEmpty())
+            return launch(app, false, [=](const Outcome &outcome, const QString &window) {
+                window.isEmpty() ? otherwise(unsure("open_app " + app.name + ": " + outcome.text)) : finished(isOpen);
+            });
+        show(tr("Opening %1").arg(app.name));
+        const auto bring = [=, this](const QString &window) {
+            m_hands->call("hypr", {{"action", "focus_window"}, {"target", window}}, live([=](const Outcome &outcome) { outcome.failed ? otherwise({}) : finished(isOpen); }));
+        };
+        if (already.size() == 1 || already.contains(active))
+            return bring(already.contains(active) ? active : already.first());
+        return m_hands->recent(live([=](const QStringList &order) {
+            for (const QString &window : order)
+                if (already.contains(window))
+                    return bring(window);
+            bring(already.first());
+        }));
+    }
+    QString target = Direct::folder(Instant::folder(wish->value), QDir::homePath()), name = QFileInfo(target).fileName();
+    if (target.isEmpty()) {
+        QString address = Instant::address(wish->value);
+        if (!address.isEmpty() && !address.contains("://"))
+            address.prepend("https://");
+        const QUrl url(address, QUrl::StrictMode);
+        if (!url.isValid() || url.host().isEmpty())
+            return otherwise({});
+        target = url.toString(QUrl::FullyEncoded);
+        name = url.host();
+    }
+    // Whatever takes it shows up by itself, so there is nothing to wait for.
+    const QString step = tr("Opening %1").arg(name);
+    show(step);
+    if (!openTarget(target))
+        return otherwise({});
+    finished(step + '.');
+}
+
+// The user's words, after what went before if the messages no longer hold it.
+QJsonArray Agent::opening(const QString &command) const {
     QJsonArray content;
     if (m_messages.isEmpty() && !m_past.isEmpty())
         content << text(recap());
-    for (const auto &part : {text("The clock says " + QDateTime::currentDateTime().toString("dddd d MMMM yyyy, HH:mm")
-                                  + ". The user says: " + command.trimmed()),
-                             text("Open windows:\n<screen>\n" + describe(open, active) + "\n</screen>")})
-        content << part;
+    content << text("The clock says " + QDateTime::currentDateTime().toString("dddd d MMMM yyyy, HH:mm") + ". The user says: " + command.trimmed());
+    return content;
+}
+
+void Agent::begin(const QString &command, const QJsonArray &open, const QString &active, const QString &note) {
+    QJsonArray content = opening(command);
+    content << text("Open windows:\n<screen>\n" + describe(open, active) + "\n</screen>");
+    if (!note.isEmpty())
+        content << text(note);
+    for (const auto &words : heard())
+        content << words;
     meant(command, open, active, [this, content](const QString &window) {
         if (window.isEmpty()) {
             m_messages << QJsonObject{{"role", "user"}, {"content", content}};
@@ -687,20 +779,21 @@ void Agent::openApp(const QJsonObject &input, Done done) {
         return done(bad("No single app fits that name. Installed: " + names.join(", ")));
     }
     const auto open = [=, this] {
-        show(tr("Opening %1").arg(app.name));
-        QJsonObject launch{{"command", appsDescribe ? Apps::listingControls(app.command) : app.command}, {"wait_s", 12}};
-        if (!input["behind"].toBool())
-            launch["background"] = false;
-        m_hands->call("launch", launch, live([=, this](const Outcome &outcome) {
+        launch(app, input["behind"].toBool(), [=, this](const Outcome &outcome, const QString &address) {
             if (outcome.failed)
                 return done(outcome);
-            const QString address = QJsonDocument::fromJson(outcome.text.toUtf8()).object()["address"].toString();
+            if (!address.isEmpty() && ending(input)) {
+                forgetElements();
+                Outcome opened = outcome;
+                opened.sure = true;
+                return done(opened);
+            }
             report(outcome.text, address, [done, sure = !address.isEmpty()](const Outcome &seen) {
                 Outcome all = seen;
                 all.sure = sure;
                 done(all);
             });
-        }));
+        });
     };
     windows([=, this](const QJsonArray &now, const QString &active) {
         QJsonArray already;
@@ -724,6 +817,17 @@ void Agent::openApp(const QJsonObject &input, Done done) {
     });
 }
 
+// The window is empty if none appeared.
+void Agent::launch(const Apps::App &app, bool behind, std::function<void(const Outcome &, const QString &)> then) {
+    show(tr("Opening %1").arg(app.name));
+    QJsonObject arguments{{"command", appsDescribe ? Apps::listingControls(app.command) : app.command}, {"wait_s", 12}};
+    if (!behind)
+        arguments["background"] = false;
+    m_hands->call("launch", arguments, live([then](const Outcome &outcome) {
+        then(outcome, outcome.failed ? QString() : QJsonDocument::fromJson(outcome.text.toUtf8()).object()["address"].toString());
+    }));
+}
+
 void Agent::openUrl(const QJsonObject &input, Done done) {
     QString address = input["url"].toString().trimmed();
     if (!address.contains("://"))
@@ -733,7 +837,7 @@ void Agent::openUrl(const QJsonObject &input, Done done) {
     if (!url.isValid() || url.host().isEmpty() || (url.scheme() != "https" && url.scheme() != "http"))
         return done(bad("Only http and https addresses can be opened."));
     show(tr("Opening %1").arg(url.host()));
-    openWith(url.toString(QUrl::FullyEncoded), "Opened in the browser", {}, done);
+    openWith(url.toString(QUrl::FullyEncoded), "Opened in the browser", {}, ending(input), done);
 }
 
 void Agent::openFolder(const QJsonObject &input, Done done) {
@@ -747,7 +851,7 @@ void Agent::openFolder(const QJsonObject &input, Done done) {
     for (const QString &name : names.mid(0, 80))
         first << name.simplified() + (QFileInfo(path + '/' + name).isDir() ? "/" : "");
     const QString inside = names.isEmpty() ? "It is empty." : QString("It holds %1, the newest first:\n<screen>\n%2%3\n</screen>").arg(names.size()).arg(first.join('\n'), names.size() > first.size() ? "\n(and more)" : "");
-    openWith(path, "Opened in the file manager", QFileInfo(path).fileName(), [done, inside](const Outcome &outcome) {
+    openWith(path, "Opened in the file manager", QFileInfo(path).fileName(), ending(input), [done, inside](const Outcome &outcome) {
         Outcome all = outcome;
         if (!all.failed)
             all.text = inside + "\n" + all.text;
@@ -755,17 +859,25 @@ void Agent::openFolder(const QJsonObject &input, Done done) {
     });
 }
 
+bool Agent::openTarget(const QString &target) { return opener ? opener(target) : QProcess::startDetached("xdg-open", {target}); }
+
 // Hands something to whatever program is set to open it, and shows the window that took it.
-void Agent::openWith(const QString &target, const QString &note, const QString &title, Done done) {
+void Agent::openWith(const QString &target, const QString &note, const QString &title, bool ending, Done done) {
     windows([=, this](const QJsonArray &open, const QString &active) {
         QHash<QString, QString> before;
         for (const auto &window : open)
             before[window.toObject()["address"].toString()] = window.toObject()["title"].toString();
-        if (!QProcess::startDetached("xdg-open", {target}))
+        if (!openTarget(target))
             return done(bad("xdg-open couldn't be started."));
-        findOpened(before, title, 0, [=, this](const QString &window) {
+        findOpened(before, title, ending, 0, [=, this](const QString &window) {
             // Another tab could have changed its title meanwhile, so an old window only counts if it is in front.
             const bool certain = !window.isEmpty() && (!before.contains(window) || !title.isEmpty() || window == active);
+            if (certain && ending) {
+                forgetElements();
+                Outcome opened = good(note + ", in " + window + ".");
+                opened.sure = true;
+                return done(opened);
+            }
             report(window.isEmpty() ? note + ". Find its window below." : note + ", in " + window + ".", window, [=](const Outcome &seen) {
                 Outcome all = seen;
                 all.sure = certain;
@@ -777,8 +889,8 @@ void Agent::openWith(const QString &target, const QString &note, const QString &
 
 // The window that took it: a new one, or one whose title changed. Without an [expected] title it is a web page, which only
 // counts in a browser. Empty if none did in time.
-void Agent::findOpened(const QHash<QString, QString> &before, const QString &expected, int waited, std::function<void(const QString &)> then) {
-    constexpr int kLook = 200;
+void Agent::findOpened(const QHash<QString, QString> &before, const QString &expected, bool ending, int waited, std::function<void(const QString &)> then) {
+    constexpr int kLook = 100;
     const bool pages = expected.isEmpty();
     QTimer::singleShot(kLook, this, live([=, this] {
         windows([=, this](const QJsonArray &open, const QString &) {
@@ -796,9 +908,9 @@ void Agent::findOpened(const QHash<QString, QString> &before, const QString &exp
                 static const QRegularExpression placeholder("^(new tab|untitled|about:blank|https?://\\S+|[\\w-]+(\\.[\\w-]+)+(/\\S*)?)( [-–—] .*)?$", QRegularExpression::CaseInsensitiveOption);
                 loading = pages && (title.isEmpty() || placeholder.match(title).hasMatch());
             }
-            if ((!found.isEmpty() && !loading) || waited >= (found.isEmpty() ? 2500 : 5000) || settle == 0)
+            if ((!found.isEmpty() && (!loading || ending)) || waited >= (found.isEmpty() ? 2500 : 5000) || settle == 0)
                 return then(found);
-            findOpened(before, expected, waited + kLook, then);
+            findOpened(before, expected, ending, waited + kLook, then);
         });
     }));
 }
@@ -1131,19 +1243,42 @@ void Agent::window(const QJsonObject &input, Done done) {
             m_hands->call("hypr", arguments, live([=, this](const Outcome &outcome) {
                 if (outcome.failed)
                     return done(outcome);
-                report(outcome.text, {}, [=, this](const Outcome &seen) {
-                    // The rest are switches, so there is no telling which way they went. One that was closed may be asking whether to save.
-                    windows([=](const QJsonArray &open, const QString &) {
-                        bool there = false;
-                        for (const auto &one : open)
-                            there = there || one.toObject()["address"].toString() == address;
-                        Outcome all = seen;
-                        all.sure = action == "close" ? !there : there && (action == "show" || action == "move");
-                        done(all);
+                const auto look = [=, this] {
+                    report(outcome.text, {}, [=, this](const Outcome &seen) {
+                        arranged(action, address, settle, [=](bool sure) {
+                            Outcome all = seen;
+                            all.sure = sure;
+                            done(all);
+                        });
                     });
+                };
+                if (!ending(input))
+                    return look();
+                arranged(action, address, 0, [=, this](bool sure) {
+                    if (!sure)
+                        return look();
+                    forgetElements();
+                    Outcome all = outcome;
+                    all.sure = true;
+                    done(all);
                 });
             }));
         });
+    });
+}
+
+// Whether that is known to have worked, as soon as it is. The switches, such as fullscreen, never say which way
+// they went, and a window that was closed may be asking whether to save.
+void Agent::arranged(const QString &action, const QString &window, int waited, std::function<void(bool)> then) {
+    if (action != "show" && action != "move" && action != "close")
+        return then(false);
+    windows([=, this](const QJsonArray &open, const QString &) {
+        bool there = false;
+        for (const auto &one : open)
+            there = there || one.toObject()["address"].toString() == window;
+        if (action != "close" || !there || waited >= settle)
+            return then(there == (action != "close"));
+        QTimer::singleShot(50, this, live([=, this] { arranged(action, window, waited + 50, then); }));
     });
 }
 

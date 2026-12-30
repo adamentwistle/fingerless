@@ -22,6 +22,7 @@
 #include "backend.h"
 #include "direct.h"
 #include "dock.h"
+#include "instant.h"
 #include "page.h"
 #include "safety.h"
 #include "tailnet.h"
@@ -182,6 +183,7 @@ public:
     QJsonArray controls;
     bool isLocked = false;
     QString active, hidden;
+    QString launched; // what an app that was started says about its window
     QString sent; // what pressing Send puts in the chat
     QList<QImage> pictures; // the last one stays
 
@@ -209,7 +211,7 @@ public:
         }
         if (tool == "screenshot")
             return reply({R"({"geometry":[0,0,800,600],"scale":0.5})", "abc", "image/jpeg", false});
-        reply({"ok", {}, {}, false});
+        reply({tool == "launch" && !launched.isEmpty() ? launched : "ok", {}, {}, false});
     }
     void locked(std::function<void(bool)> reply) override { reply(isLocked); }
     void recent(std::function<void(const QStringList &)> reply) override { reply(order); }
@@ -230,9 +232,11 @@ public:
     bool hang = false;
     bool together = false; // all steps in one turn
     std::function<void()> meanwhile; // happens once, while it is thinking
+    int turns = 0;
 
     void next(const QString &, const QJsonArray &tools, const QJsonArray &messages, std::function<void(const Reply &)> reply) override {
         seen = messages;
+        ++turns;
         offered.clear();
         for (const auto &tool : tools)
             offered << tool.toObject()["name"].toString();
@@ -446,7 +450,7 @@ private slots:
             done(outcome);
         };
         desk.brain.steps = {{"control", {{"what", "volume"}, {"value", "30"}, {"finish", "The volume is at 30%."}}}};
-        desk.agent.start("volume to 30");
+        desk.agent.start("a bit quieter, say 30");
         QTRY_COMPARE(desk.answer(), QString("The volume is at 30%."));
         QCOMPARE(asked, QString("volume 30"));
         QVERIFY(desk.brain.offered.contains("control"));
@@ -1071,6 +1075,144 @@ private slots:
         QTRY_VERIFY(desk.hands.tools().contains("launch"));
     }
 
+    void onlyPlainCommandsAreDoneAtOnce_data() {
+        QTest::addColumn<QString>("command");
+        QTest::addColumn<int>("kind"); // -1 for the model
+        QTest::addColumn<QString>("value");
+        const int open = Instant::Wish::Open, volume = Instant::Wish::Volume, media = Instant::Wish::Media;
+        const auto row = [](const char *command, int kind, const char *value) { QTest::newRow(command) << command << kind << value; };
+        row("Open the calculator.", open, "the calculator");
+        row("please open Firefox", open, "Firefox");
+        row("Can you launch Slack, please?", open, "Slack");
+        row("Turn the volume down to 30 percent.", volume, "30");
+        row("volume 45%", volume, "45");
+        row("Turn up the volume", volume, "up");
+        row("Mute the sound", volume, "mute");
+        row("Pause the music", media, "pause");
+        row("skip this song", media, "next");
+        row("Previous track", media, "previous");
+        for (const char *command : {"volume 300", "mute", "turn it down", "turn the volume down by 5", "pause", "play some jazz", "skip", "don't pause the music",
+                                    "pause the music in five minutes", "What is the volume?", "is the calculator open?", ""})
+            row(command, -1, "");
+    }
+
+    void onlyPlainCommandsAreDoneAtOnce() {
+        QFETCH(QString, command);
+        QFETCH(int, kind);
+        QFETCH(QString, value);
+        const auto wish = Instant::read(command);
+        QCOMPARE(wish ? int(wish->kind) : -1, kind);
+        if (wish)
+            QCOMPARE(wish->value, value);
+    }
+
+    void onlyExactNamesAreOpenedAtOnce() {
+        const auto app = [](const char *name) { return Apps::App{name, name, name}; };
+        const QVector<Apps::App> apps{app("Calculator"), app("Google Chrome"), app("Visual Studio Code"), app("Bluetooth Settings"), app("GNOME Maps"), app("Google Maps")};
+        QCOMPARE(Instant::app("the calculator", apps).name, QString("Calculator"));
+        QCOMPARE(Instant::app("chrome", apps).name, QString("Google Chrome"));
+        QCOMPARE(Instant::app("google maps", apps).name, QString("Google Maps"));
+        for (const char *name : {"settings", "studio", "maps", "calculator and work out 18% of 240", "calculator on workspace 2", ""})
+            QVERIFY2(Instant::app(name, apps).name.isEmpty(), name);
+
+        QCOMPARE(Instant::folder("my Downloads"), QString("~/Downloads"));
+        QCOMPARE(Instant::folder("the music folder"), QString("~/Music"));
+        QVERIFY(Instant::folder("music").isEmpty());
+        QVERIFY(Instant::folder("my Downloads and tell me what's new").isEmpty());
+        QVERIFY(!Instant::address("github.com/omacom").isEmpty());
+        for (const char *name : {"notes.md", "run.sh", "file:///etc/passwd", "javascript:alert(1)", "slides", "github.com and sign in"})
+            QVERIFY2(Instant::address(name).isEmpty(), name);
+    }
+
+    void plainCommandsDontWaitForTheModel() {
+        QTemporaryDir dir;
+        QDir(dir.path()).mkdir("applications");
+        write(dir.filePath("applications/sum.desktop"), "[Desktop Entry]\nName=Zed Sums\nExec=sums\n");
+        write(dir.filePath("applications/chat.desktop"), "[Desktop Entry]\nName=Zed Chat\nExec=chat\nStartupWMClass=Slack\n");
+        write(dir.filePath("applications/off.desktop"), "[Desktop Entry]\nName=Zed Restart\nExec=off\n");
+        const QByteArray before = qgetenv("XDG_DATA_HOME");
+        qputenv("XDG_DATA_HOME", dir.path().toUtf8());
+        const auto restore = qScopeGuard([&] { before.isEmpty() ? qunsetenv("XDG_DATA_HOME") : qputenv("XDG_DATA_HOME", before); });
+        Desk desk;
+        QStringList opened;
+        desk.agent.opener = [&](const QString &target) { opened << target; return true; };
+        desk.hands.launched = R"({"address":"0xsums"})";
+        desk.agent.start("Open Zed Sums.");
+        QTRY_COMPARE(desk.answer(), QString("Zed Sums is open."));
+        QCOMPARE(desk.hands.tools(), QStringList{"launch"});
+        // One that is open already comes to the front instead.
+        desk.agent.start("open zed chat");
+        QTRY_COMPARE(desk.answer(), QString("Zed Chat is open."));
+        QCOMPARE(desk.hands.done.last().second["target"].toString(), QString("0xslack"));
+        desk.agent.start("go to github.com");
+        QTRY_COMPARE(desk.answer(), QString("Opening github.com."));
+        QCOMPARE(opened, QStringList{"https://github.com"});
+        QCOMPARE(desk.brain.turns, 0);
+        // The model hears about them with the next command.
+        desk.agent.start("close it again");
+        QTRY_COMPARE(desk.answer(), QString("All done."));
+        QCOMPARE(desk.brain.seen.size(), 7);
+        QCOMPARE(desk.brain.seen[1].toObject()["role"].toString(), QString("assistant"));
+
+        // What acts at once is still asked about, by way of the model.
+        desk.agent.start("open Zed Restart");
+        QTRY_COMPARE(desk.brain.turns, 2);
+        // So is one that may be open already under another name, which would open twice.
+        write(dir.filePath("applications/web.desktop"), "[Desktop Entry]\nName=Title of Slack\nExec=web\n");
+        desk.agent.start("open Title of Slack");
+        QTRY_COMPARE(desk.brain.turns, 3);
+        QCOMPARE(desk.hands.tools().count("launch"), 1);
+        // Without a window to show for it, the model takes over and knows what was tried.
+        desk.hands.launched.clear();
+        desk.agent.start("open Zed Sums");
+        QTRY_COMPARE(desk.brain.turns, 4);
+        QVERIFY(QJsonDocument(desk.brain.seen).toJson().contains("already tried"));
+        // Nothing at all happens while the screen is locked.
+        desk.hands.isLocked = true;
+        desk.agent.start("go to github.com");
+        QTRY_VERIFY(!desk.agent.busy());
+        QCOMPARE(opened.size(), 1);
+    }
+
+    void soundIsChangedAtOnceIfItWorks() {
+        Desk desk;
+        QStringList asked;
+        bool works = true;
+        desk.agent.direct = [&](const QString &what, const QString &value, Done done) {
+            asked << what + ' ' + value;
+            Outcome outcome{works ? "The volume is 30%." : "Nothing is playing.", {}, {}, false};
+            outcome.sure = works;
+            done(outcome);
+        };
+        desk.agent.start("Turn the volume down to 30 percent");
+        QTRY_COMPARE(desk.answer(), QString("The volume is 30%."));
+        QCOMPARE(asked, QStringList{"volume 30"});
+        QCOMPARE(desk.brain.turns, 0);
+        works = false;
+        desk.agent.start("pause the music");
+        QTRY_COMPARE(desk.answer(), QString("All done."));
+        QCOMPARE(desk.brain.turns, 1);
+        QVERIFY(QJsonDocument(desk.brain.seen).toJson().contains("Nothing is playing."));
+    }
+
+    void aLastStepThatWorkedIsNotReadAgain() {
+        Desk desk;
+        desk.agent.settle = 3000;
+        desk.brain.steps = {{"window", {{"window", "0xslack"}, {"action", "show"}, {"finish", "There it is."}}}};
+        QElapsedTimer waited;
+        waited.start();
+        desk.agent.start("show me the chat");
+        QTRY_COMPARE(desk.answer(), QString("There it is."));
+        QVERIFY2(waited.elapsed() < 1000, qPrintable(QString::number(waited.elapsed())));
+        // One that is still there after being closed may be asking whether to save, so that is looked at.
+        desk.agent.settle = 100;
+        desk.brain.steps = {{"window", {{"window", "0xslack"}, {"action", "close"}, {"finish", "Closed."}}}};
+        desk.agent.start("close the chat");
+        QTRY_VERIFY(desk.agent.question());
+        desk.agent.answer(desk.agent.question()->id, true);
+        QTRY_COMPARE(desk.answer(), QString("All done."));
+    }
+
     void settingsArePrivate() {
         QTemporaryDir dir;
         const QString path = dir.filePath("in/settings.json");
@@ -1604,6 +1746,21 @@ private slots:
         QTest::keyClick(window, Qt::Key_N, Qt::ControlModifier);
         QTRY_COMPARE(window->height(), 60);
 
+        // Closing it only puts it away, and it opens again as new.
+        brain.hang = false;
+        QTest::keyClick(window, 'g');
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_VERIFY(!backend.busy() && window->height() > 100);
+        QTest::keyClick(window, 'h');
+        QTest::keyClick(window, Qt::Key_W, Qt::ControlModifier);
+        QTRY_VERIFY(!window->isVisible());
+        QTRY_COMPARE(window->height(), 60);
+        QVERIFY(backend.log().isEmpty());
+        QCOMPARE(line->property("text").toString(), QString());
+        QVERIFY(window->findChild<QObject *>("resting")->property("running").toBool());
+        window->show();
+        QVERIFY(!window->findChild<QObject *>("resting")->property("running").toBool());
+
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);
     }
@@ -1641,6 +1798,25 @@ private slots:
         QVERIFY(desk.brain.seen.last().toObject()["content"].toArray().first().toObject()["text"].toString().endsWith("and mute the sound"));
     }
 
+    void whatIsAddedToAPlainCommandReachesTheModel() {
+        Desk desk;
+        Done done;
+        desk.agent.direct = [&](const QString &, const QString &, Done reply) { done = reply; };
+        QVERIFY(desk.agent.start("volume 30"));
+        QVERIFY(done);
+        QCOMPARE(desk.brain.turns, 0);
+        QVERIFY(desk.agent.add("and close the chat"));
+        Outcome outcome{"The volume is 30%.", {}, {}, false};
+        outcome.sure = true;
+        done(outcome);
+        QTRY_COMPARE(desk.answer(), QString("All done."));
+        // It hears both, and that the first is done.
+        QCOMPARE(desk.brain.turns, 1);
+        const QByteArray told = QJsonDocument(desk.brain.seen).toJson();
+        QVERIFY(told.contains("volume 30") && told.contains("already done") && told.contains("The volume is 30%."));
+        QVERIFY(told.contains("The user now says: and close the chat"));
+    }
+
     void onlyARunningCommandFromHereTakesMore() {
         Desk desk;
         QVERIFY(!desk.agent.add("hello"));
@@ -1675,6 +1851,40 @@ private slots:
         desk.agent.startFresh();
         QVERIFY(desk.agent.start("hello"));
         QVERIFY(!QJsonDocument(desk.brain.seen).toJson().contains("Priya"));
+    }
+
+    void aPlainCommandKeepsTheConversation() {
+        Desk desk;
+        QStringList opened;
+        desk.agent.opener = [&](const QString &target) { opened << target; return true; };
+        desk.brain.hang = true;
+        QVERIFY(desk.agent.start("tell Sam dinner is ready"));
+        desk.agent.stop();
+        desk.brain.hang = false;
+        QVERIFY(desk.agent.start("go to github.com"));
+        QCOMPARE(desk.answer(), QString("Opening github.com."));
+        QCOMPARE(desk.brain.turns, 1);
+        QVERIFY(desk.agent.start("no, tell Priya"));
+        QCOMPARE(desk.brain.seen.size(), 3);
+        const QByteArray told = QJsonDocument(desk.brain.seen).toJson();
+        QVERIFY(told.contains("The user said: tell Sam dinner is ready") && told.contains("go to github.com"));
+
+        // An answer to a question goes to the model, even when only the words of that conversation are left.
+        desk.agent.startFresh();
+        opened.clear();
+        Desk other;
+        other.agent.opener = desk.agent.opener;
+        other.agent.direct = [](const QString &, const QString &, Done done) {
+            Outcome outcome{"Shall I?", {}, {}, false};
+            outcome.sure = true;
+            done(outcome);
+        };
+        QVERIFY(other.agent.start("volume 30"));
+        QCOMPARE(other.answer(), QString("Shall I?"));
+        other.agent.moveOn();
+        QVERIFY(other.agent.start("go to github.com"));
+        QCOMPARE(other.answer(), QString("All done."));
+        QVERIFY(opened.isEmpty());
     }
 
     // The model refuses its own reasoning back in a conversation whose tools have changed.
@@ -1730,7 +1940,9 @@ private slots:
         claude.use("Test", QString("http://127.0.0.1:%1").arg(server.serverPort()), "secret", "m");
         claude.getReady();
         QTRY_COMPARE(connections, 1);
+        claude.getReady(); // Asking again makes no more of them.
         QTest::qWait(50);
+        QCOMPARE(connections, 1);
         QVERIFY(heard.isEmpty()); // It says nothing until there is a command.
         QString said;
         claude.next("Be good.", {}, {}, [&](const Reply &reply) { said = reply.content[0].toObject()["text"].toString(); });
