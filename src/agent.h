@@ -67,6 +67,8 @@ public:
     std::function<void(const QString &, const QString &, Done)> direct;
     // Reads a public web page without the browser. Unset in tests.
     std::function<void(const QUrl &, Done)> page;
+    // Gets ready to read the pages a command names, while the model is still deciding. Unset in tests.
+    std::function<void(const QString &)> warm;
     // Milliseconds an app gets to react before it is read again.
     int settle = 500;
     bool appsDescribe = true; // whether apps it opens are asked to list their controls

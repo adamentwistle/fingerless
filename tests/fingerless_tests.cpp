@@ -398,6 +398,15 @@ private slots:
         QCOMPARE(Page::words(page), QString("Ben Nevis\nIt is 1,345 metres & Scottish.\nHeight | 1,345 m |"));
     }
 
+    void getsReadyForTheSitesACommandNames() {
+        QCOMPARE(Page::named("Look up on Wikipedia how high Ben Nevis is", "en"), QStringList{"en.wikipedia.org"});
+        QCOMPARE(Page::named("what does wikipedia's page say", "de"), QStringList({"en.wikipedia.org", "de.wikipedia.org"}));
+        // Only Wikipedia itself, and nothing that merely looks like an address.
+        for (const QString command : {"What is 18% of 240?", "Open notes.md and readme.io", "Open wikipedians.txt", ""})
+            QVERIFY2(Page::named(command, "en").isEmpty(), qPrintable(command));
+        QCOMPARE(Page::named("Wikipedia", "x.evil.com/"), QStringList{"en.wikipedia.org"});
+    }
+
     void onlyOpensFoldersAtHome() {
         QTemporaryDir dir;
         const QString home = dir.filePath("home");

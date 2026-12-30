@@ -5,6 +5,7 @@
 #include <QDir>
 #include <QFile>
 #include <QGuiApplication>
+#include <QLocale>
 #include <QProcess>
 #include <QSaveFile>
 #include <QStandardPaths>
@@ -58,6 +59,11 @@ Backend::Backend(Hands *hands, Brain *brain, const QString &settings, QObject *p
     m_agent.appsDescribe = appsDescribe();
     if (m_real)
         m_agent.page = [this](const QUrl &url, Done done) { Page::read(this, &m_pages, url, std::move(done)); };
+    if (m_real)
+        m_agent.warm = [this](const QString &command) {
+            for (const QString &host : Page::named(command, QLocale::system().name().section('_', 0, 0)))
+                Page::warm(this, &m_pages, host);
+        };
     if (m_real)
         m_agent.direct = [this](const QString &what, const QString &value, Done done) { Direct::control(this, what, value, std::move(done)); };
     if (auto *hypruse = qobject_cast<Hypruse *>(m_hands))

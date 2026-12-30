@@ -1,10 +1,12 @@
 #include "page.h"
 
 #include <QHostInfo>
+#include <QLocale>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QRegularExpression>
 #include <QSet>
+#include <QSslConfiguration>
 #include <QStringDecoder>
 #include <QTextDocumentFragment>
 #include <QTimer>
@@ -147,5 +149,31 @@ QString words(const QString &html) {
 }
 
 void read(QObject *parent, QNetworkAccessManager *network, const QUrl &url, Done done) { get(parent, network, url, 5, std::move(done)); }
+
+QStringList named(const QString &command, const QString &language) {
+    static const QRegularExpression wikipedia("\\bwikipedia\\b", QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression code("^[a-z]{2,3}$");
+    if (!wikipedia.match(command).hasMatch())
+        return {};
+    QStringList hosts{"en.wikipedia.org"};
+    if (code.match(language).hasMatch() && language != "en")
+        hosts << language + ".wikipedia.org";
+    return hosts;
+}
+
+void warm(QObject *parent, QNetworkAccessManager *network, const QString &host) {
+    // Checked like a page, so nothing on the user's own network is ever touched.
+    QHostInfo::lookupHost(host, parent, [network, host](const QHostInfo &found) {
+        if (found.addresses().isEmpty())
+            return;
+        for (const QHostAddress &address : found.addresses())
+            if (!open(address))
+                return;
+        // The offer a page request makes, or the connection is never used for it.
+        QSslConfiguration offer = QSslConfiguration::defaultConfiguration();
+        offer.setAllowedNextProtocols({QSslConfiguration::ALPNProtocolHTTP2, QSslConfiguration::NextProtocolHttp1_1});
+        network->connectToHostEncrypted(host, 443, offer);
+    });
+}
 
 } // namespace Page
