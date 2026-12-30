@@ -332,7 +332,15 @@ class FingerlessTests : public QObject {
     Q_OBJECT
 
 private slots:
-    void initTestCase() { QQuickStyle::setStyle("Material"); }
+    void initTestCase() {
+        QQuickStyle::setStyle("Material");
+        // The apps installed here would change what a plain command does: with Slack installed, “open slack” never
+        // reaches the model. Tests that need launcher entries make their own.
+        QVERIFY(m_noApps.isValid());
+        qputenv("XDG_DATA_HOME", m_noApps.path().toUtf8());
+        qputenv("XDG_DATA_DIRS", m_noApps.path().toUtf8());
+        QVERIFY(Apps::all().isEmpty());
+    }
 
     // ---- What the model says ----
 
@@ -1986,6 +1994,9 @@ private slots:
             QCOMPARE(document.toPlainText(), text);
         }
     }
+
+private:
+    QTemporaryDir m_noApps;
 };
 
 QTEST_MAIN(FingerlessTests)
